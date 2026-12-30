@@ -14,7 +14,7 @@ struct SoundMaxxingApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            PanelView(model: model)
+            PanelView(model: model).tint(Color.navy)
         } label: {
             Image(systemName: model.listening ? "mic.fill" : model.active ? "hifispeaker.2.fill" : "hifispeaker.2")
         }
@@ -57,7 +57,7 @@ final class AppModel: ObservableObject {
         let ticked: Bool
         let available: Bool
         let isPage: Bool
-        /// iOS paused its sound (a call, Siri): shown in orange.
+        /// iOS paused its sound (a call, Siri): shown in grey.
         let interrupted: Bool
         let paired: PairedSpeaker?
     }
@@ -214,7 +214,7 @@ final class AppModel: ObservableObject {
         let open = StreamServer.shared.speakers
         let tickedPages = Set(Settings.tickedPages)
         // A device that wants to play but has to wait for room on the Wi‑Fi, or is paused because its Wi‑Fi
-        // can't keep up, shows ticked with an orange icon, like one paused by iOS.
+        // can't keep up, shows ticked with a grey icon, like one paused by iOS.
         var pageRows = open.map { page in
             let waiting = engine.isWaitingForRoom(page.id) || engine.wifi.isPaused(page.id)
             return DeviceRow(id: page.id, name: page.name, symbol: Self.pageSymbol(page.kind), ticked: tickedPages.contains(page.id) || waiting,
@@ -476,6 +476,16 @@ final class AppModel: ObservableObject {
 
 // MARK: - Panel
 
+extension Color {
+    /// SoundMaxxing's one colour, navy blue; everything else is black, white and grey. A little lighter
+    /// in Dark Mode, so it still reads on the dark panel.
+    static let navy = Color(nsColor: NSColor(name: "SoundMaxxingNavy") { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.247, green: 0.373, blue: 0.620, alpha: 1)  // #3F5F9E
+            : NSColor(srgbRed: 0.118, green: 0.227, blue: 0.431, alpha: 1)  // #1E3A6E
+    })
+}
+
 struct PanelView: View {
     @ObservedObject var model: AppModel
 
@@ -502,7 +512,7 @@ struct PanelView: View {
 
             if let banner = model.banner {
                 HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(banner.title).font(.system(size: 11, weight: .semibold))
                         Text(banner.message).font(.system(size: 11)).foregroundStyle(.secondary)
@@ -514,7 +524,7 @@ struct PanelView: View {
                         .accessibilityLabel("Dismiss")
                 }
                 .padding(10)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.12)))
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.07)))
                 .padding(.horizontal, 10)
                 .padding(.bottom, 8)
             }
@@ -523,7 +533,7 @@ struct PanelView: View {
                 Button(action: model.showProblem) {
                     Label(problem, systemImage: "exclamationmark.triangle.fill")
                         .font(.system(size: 11))
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(.secondary)
                         .lineLimit(3)
                         .multilineTextAlignment(.leading)
                 }
@@ -596,7 +606,7 @@ struct PanelView: View {
     }
 }
 
-/// Sync or Surround: an icon and one word. While it listens, the icon becomes an orange microphone.
+/// Sync or Surround: an icon and one word. While it listens, the icon becomes a navy microphone.
 private struct ActionButton: View {
     let symbol: String
     let title: String
@@ -616,9 +626,9 @@ private struct ActionButton: View {
                     } else if working {
                         ProgressView().controlSize(.small)
                     } else if case .done = outcome {
-                        Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
+                        Image(systemName: "checkmark").foregroundStyle(Color.navy)
                     } else if case .partly = outcome {
-                        Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
+                        Image(systemName: "exclamationmark.circle").foregroundStyle(.secondary)
                     } else {
                         Image(systemName: symbol)
                     }
@@ -644,12 +654,12 @@ private struct ActionButton: View {
     }
 }
 
-/// The microphone is on: an orange microphone that gently pulses.
+/// The microphone is on: a navy microphone that gently pulses.
 private struct PulsingMic: View {
     @State private var dim = false
     var body: some View {
         Image(systemName: "mic.fill")
-            .foregroundStyle(.orange)
+            .foregroundStyle(Color.navy)
             .opacity(dim ? 0.35 : 1)
             .onAppear { withAnimation(.easeInOut(duration: 0.7).repeatForever()) { dim = true } }
     }
@@ -679,7 +689,7 @@ private struct DeviceRowView<Extra: View>: View {
             HStack(spacing: 10) {
                 Button(action: action) {
                     ZStack {
-                        Circle().fill(interrupted && ticked ? Color.orange : lit ? Color.accentColor : Color.primary.opacity(0.1))
+                        Circle().fill(interrupted && ticked ? Color.gray : lit ? Color.navy : Color.primary.opacity(0.1))
                         Image(systemName: symbol)
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(lit || (interrupted && ticked) ? Color.white : Color.primary)
@@ -720,7 +730,7 @@ private struct DeviceRowView<Extra: View>: View {
                     ProgressView().controlSize(.small)
                 } else if ticked {
                     Button(action: action) {
-                        Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.accentColor)
+                        Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.navy)
                     }
                     .buttonStyle(.plain)
                 }

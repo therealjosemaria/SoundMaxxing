@@ -2,26 +2,26 @@
   <title>How SoundMaxxing lines up every device</title>
   <defs>
     <linearGradient id="wait" x1="0" x2="1">
-      <stop offset="0" stop-color="#7a3ff2" stop-opacity="0.25"/>
-      <stop offset="1" stop-color="#7a3ff2" stop-opacity="0.55"/>
+      <stop offset="0" stop-color="#8e8e93" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#8e8e93" stop-opacity="0.42"/>
     </linearGradient>
     <linearGradient id="own" x1="0" x2="1">
-      <stop offset="0" stop-color="#f94d78"/>
-      <stop offset="1" stop-color="#ff8a5c"/>
+      <stop offset="0" stop-color="#2a4b86"/>
+      <stop offset="1" stop-color="#1e3a6e"/>
     </linearGradient>
   </defs>
   <style>
     .label { font-size: 15px; font-weight: 600; fill: #808a96; }
     .small { font-size: 13px; fill: #808a96; }
     .bar-text { font-size: 12px; font-weight: 600; fill: #ffffff; }
-    .wait-text { font-size: 12px; font-weight: 600; fill: #7a3ff2; }
+    .wait-text { font-size: 12px; font-weight: 600; fill: #808a96; }
   </style>
 
   <!-- time axis: 0 ms at x=230, 300 ms at x=830 (2 px per ms) -->
   <text x="230" y="28" class="small" text-anchor="middle">captured</text>
   <line x1="230" y1="38" x2="230" y2="272" stroke="#808a96" stroke-width="1.5" stroke-dasharray="4 5"/>
-  <text x="830" y="28" class="small" text-anchor="middle" style="font-weight:600; fill:#2ea043">heard together</text>
-  <line x1="830" y1="38" x2="830" y2="272" stroke="#2ea043" stroke-width="3"/>
+  <text x="830" y="28" class="small" text-anchor="middle" style="font-weight:600; fill:#4a6aa8">heard together</text>
+  <line x1="830" y1="38" x2="830" y2="272" stroke="#4a6aa8" stroke-width="3"/>
 
   <!-- MacBook Pro Speakers: 16 ms own delay -->
   <text x="20" y="70" class="label">Mac speakers</text>

@@ -11,13 +11,16 @@
   body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.6rem;
          -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
   #name { font-size: 1.05rem; font-weight: 600; opacity: .5; min-height: 1.3em; letter-spacing: .01em; }
-  #button { width: 9rem; height: 9rem; border-radius: 50%; border: 0; padding: 0; color: #fff; background: #0a84ff;
-            display: grid; place-items: center; transition: background-color .25s ease, transform .12s ease;
+  /* SoundMaxxing's colours: navy blue, black, white and grey. */
+  :root { --navy: #1e3a6e; --on: #000; --on-text: #fff; --idle: #8e8e93; }
+  @media (prefers-color-scheme: dark) { :root { --navy: #3f5f9e; --on: #fff; --on-text: #000; --idle: #636366; } }
+  #button { width: 9rem; height: 9rem; border-radius: 50%; border: 0; padding: 0; color: #fff; background: var(--navy);
+            display: grid; place-items: center; transition: background-color .25s ease, color .25s ease, transform .12s ease;
             box-shadow: 0 10px 30px rgba(0, 0, 0, .18); }
   #button:active { transform: scale(.95); }
-  #button[data-look="stop"] { background: #ff3b30; }
-  #button[data-look="resume"] { background: #ff9f0a; }
-  #button[data-look="wait"], #button[data-look="no"] { background: #8e8e93; box-shadow: none; }
+  #button[data-look="stop"] { background: var(--on); color: var(--on-text); }
+  #button[data-look="resume"] { background: var(--idle); }
+  #button[data-look="wait"], #button[data-look="no"] { background: var(--idle); box-shadow: none; }
   #button svg { width: 3.2rem; height: 3.2rem; }
   #button[data-look="wait"] svg { animation: pulse 1.4s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: .3; } }
