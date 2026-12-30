@@ -91,6 +91,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var problem: String?
     @Published private(set) var openAtLogin = false
     @Published private(set) var askBeforeMicrophone = Settings.askBeforeMicrophone
+    /// Lip sync for video is on (and its driver installed).
+    @Published private(set) var lipSyncOn = false
     /// How many iPhones and iPads can play at once on this network.
     @Published private(set) var pageLimit = WiFiGuard.startingLimit
     @Published private(set) var connecting: String?
@@ -251,6 +253,7 @@ final class AppModel: ObservableObject {
         pageLimit = engine.pageLimit
         problem = engine.problem ?? StreamServer.shared.startError
         openAtLogin = SMAppService.mainApp.status == .enabled
+        lipSyncOn = Settings.lipSyncEnabled && LipSyncOutput.isInstalled
         if active != lastActive {
             lastActive = active
             if #available(macOS 26.0, *) { ControlCenter.shared.reloadControls(ofKind: Self.controlKind) }
@@ -411,6 +414,28 @@ final class AppModel: ObservableObject {
             guard choice == 1 else { return }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(url, forType: .string)
+        }
+    }
+
+    /// Lip sync for video: on, or off. The first time, it installs its small audio driver (macOS asks for
+    /// the Mac's password once, and the sound pauses for a few seconds while it loads).
+    func setLipSync(_ on: Bool) {
+        guard on, !LipSyncOutput.isInstalled else {
+            engine.setLipSync(on)
+            return refresh()
+        }
+        FloatingAlert.show(title: "Turn on lip sync for video?",
+                           message: "SoundMaxxing adds a small audio driver so video waits for your speakers. Your Mac asks for its password once, and its sound pauses for a few seconds.",
+                           buttons: ["Turn On", "Cancel"], icon: NSApp.applicationIconImage) { choice in
+            guard choice == 0 else { return }
+            Settings.lipSyncEnabled = true
+            DispatchQueue.global(qos: .userInitiated).async {
+                let installed = LipSyncOutput.install()
+                DispatchQueue.main.async {
+                    if !installed { self.notify("Lip sync isn't on", "The driver wasn't added (the password prompt was cancelled).") }
+                    self.refresh()
+                }
+            }
         }
     }
 
@@ -618,6 +643,7 @@ struct PanelView: View {
                     }
                     Toggle("Ask Before Using the Microphone", isOn: Binding(get: { model.askBeforeMicrophone }, set: { model.setAskBeforeMicrophone($0) }))
                     Toggle("Open at Login", isOn: Binding(get: { model.openAtLogin }, set: { model.setOpenAtLogin($0) }))
+                    Toggle("Lip Sync for Video", isOn: Binding(get: { model.lipSyncOn }, set: { model.setLipSync($0) }))
                     if !Settings.allowedPages.isEmpty { Button("Forget iPhones and iPads…", action: model.forgetPages) }
                     Divider()
                     Button("Uninstall SoundMaxxing…", action: model.uninstall)

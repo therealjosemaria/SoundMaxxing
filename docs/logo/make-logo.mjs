@@ -2,7 +2,7 @@
 // founder's sketch and smoothed into curves. Writes logo.svg (the mark) and icon.svg (the app icon).
 // Run: node docs/logo/make-logo.mjs
 import { writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -26,7 +26,29 @@ const sBox = bounds([...S, ...bar]), mBox = bounds([...loopA, ...loopB]);
 const mScale = (sBox.maxY - sBox.minY) / (mBox.maxY - mBox.minY);
 const mLeft = bar[bar.length - 1][0] + 26;  // a small gap after the foot of the S's line
 const placeM = pts => pts.map(([x, y]) => [(x - mBox.minX) * mScale + mLeft, (y - mBox.minY) * mScale + sBox.minY]);
-const strokes = [S, bar, placeM(loopA), placeM(loopB)];
+
+// Upright, at 90 degrees: each letter is sheared about its baseline so its upright strokes stand
+// straight (the S's line through it; the M's loops), then the S is set a little smaller so the two
+// look the same size (its round bowl makes it read larger than the M's narrow loops).
+const shearS = +(process.env.SHEAR_S ?? (bar[bar.length - 1][0] - bar[0][0]) / (bar[bar.length - 1][1] - bar[0][1]));
+const shearM = +(process.env.SHEAR_M ?? -0.15);
+const sSize = +(process.env.S_SIZE ?? 0.92);
+const baseline = sBox.maxY;
+const shear = (pts, k) => pts.map(([x, y]) => [x + (baseline - y) * k, y]);
+const sCenterX = (sBox.minX + sBox.maxX) / 2;
+const resizeS = pts => pts.map(([x, y]) => [sCenterX + (x - sCenterX) * sSize, baseline - (baseline - y) * sSize]);
+let strokes = [resizeS(shear(S, shearS)), resizeS(shear(bar, shearS)), shear(placeM(loopA), shearM), shear(placeM(loopB), shearM)];
+// The M sits just after the S: as close as it can be with a clear gap at the nearest point
+// (measured along the smoothed curves, centre to centre).
+{
+  const dense = pts => { const out = []; for (let i = 0; i < pts.length - 1; i++) for (let t = 0; t < 1; t += 0.1) out.push([pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t]); return out; };
+  const sPts = [...dense(strokes[0]), ...dense(strokes[1])], mPts = [...dense(strokes[2]), ...dense(strokes[3])];
+  const gap = +(process.env.GAP ?? 40);
+  const nearest = dx => Math.min(...mPts.map(([x, y]) => Math.min(...sPts.map(([sx, sy]) => Math.hypot(x + dx - sx, y - sy)))));
+  let dx = -200;
+  while (nearest(dx) < gap) dx += 1;
+  strokes = [strokes[0], strokes[1], strokes[2].map(([x, y]) => [x + dx, y]), strokes[3].map(([x, y]) => [x + dx, y])];
+}
 
 // Smooth curve through the points (centripetal Catmull-Rom as cubic Béziers).
 function path(points) {
@@ -55,7 +77,7 @@ function mark(color, strokeWidth) {
 
 // The mark on its own (black), with room for the stroke.
 const pad = 24;
-writeFileSync(join(here, 'logo.svg'),
+writeFileSync(resolve(here, process.env.OUT_LOGO ?? 'logo.svg'),
 `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${minX - pad} ${minY - pad} ${width + 2 * pad} ${height + 2 * pad}" width="${Math.round(width + 2 * pad)}" height="${Math.round(height + 2 * pad)}">
   <title>SoundMaxxing</title>
   <g>
@@ -68,7 +90,7 @@ writeFileSync(join(here, 'logo.svg'),
 const size = 1024, inset = 100, shapeSize = size - 2 * inset;
 const scale = Math.min(shapeSize * 0.66 / width, shapeSize * 0.66 / height);
 const tx = size / 2 - (minX + width / 2) * scale, ty = size / 2 - (minY + height / 2) * scale + 6;
-writeFileSync(join(here, 'icon.svg'),
+writeFileSync(resolve(here, process.env.OUT_ICON ?? 'icon.svg'),
 `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}">
   <title>SoundMaxxing</title>
   <defs>

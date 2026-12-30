@@ -17,7 +17,8 @@ enum CLI {
       tick-page <name> [off]  tick (or untick) an iPhone or iPad
       url                     show the address to open on an iPhone or iPad
       reset-timing            forget timing corrections; every device uses automatic timing
-      uninstall               remove SoundMaxxing: the app, its Dock icon, settings and permissions
+      lipsync install | on | off  lip sync for video (install adds its small audio driver once)
+      uninstall               remove SoundMaxxing: the app, its driver, Dock icon, settings and permissions
     """
 
     static func run(_ arguments: [String]) -> Int32 {
@@ -122,7 +123,12 @@ enum CLI {
             guard callApp("/api/reset") != nil else { return fail("Open the SoundMaxxing app first.") }
             print("Timing reset: every speaker, iPhone and iPad uses automatic timing.")
         case "lipsync":
-            // Only does something on a Mac with the lip-sync output (a local driver; see LipSync.swift).
+            if rest.first == "install" {
+                // Adds the lip-sync driver from inside the app (macOS asks for the password).
+                guard LipSyncOutput.install() else { return fail("The lip-sync driver wasn't installed.") }
+                print("Lip sync is installed. The Mac's sound restarts for a few seconds.")
+                return 0
+            }
             let on = rest.first != "off"
             guard let reply = callApp("/api/lipsync?on=\(on ? 1 : 0)") else { return fail("Open the SoundMaxxing app first.") }
             guard reply["installed"] as? Bool == true else { return fail("This Mac doesn't have the lip-sync output.") }

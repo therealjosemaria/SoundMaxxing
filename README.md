@@ -61,6 +61,26 @@
   </tr>
 </table>
 
+### 🎬 Lip sync for video
+
+<table>
+  <tr>
+    <td width="50%" align="center"><img src="docs/images/lipsync-on.png" width="300" alt="Lip sync on: the subtitle appears with the lips, the pendulum flashes in the middle, +1 ms"><br><b>On:</b> the sound lands 1 ms after its picture</td>
+    <td width="50%" align="center"><img src="docs/images/lipsync-off.png" width="300" alt="Lip sync off: the lips move but the words haven't come yet, the pendulum flashes past the middle, +340 ms"><br><b>Off:</b> the words come 340 ms after the lips</td>
+  </tr>
+</table>
+
+Speakers take time to play, and a Bluetooth speaker in the mix makes the whole system about 0.3 s
+late. With **Lip Sync for Video** on, SoundMaxxing tells video players exactly how long its speakers
+take, the way Bluetooth headphones do, so YouTube, Safari, Chrome and the TV app hold the picture back
+to match. Measured with Apple's own video machinery (what Safari uses): the sound lands **1 ms** after
+its picture. Turn it on in **Options > Lip Sync for Video**; it adds a small audio driver once (your
+Mac asks for its password).
+
+[▶︎ Try the live demo](https://therealjosemaria.github.io/SoundMaxxing/demo/) on your phone: an
+8-second clip of a trailer, muted, with subtitles and a pendulum that show when you'd hear the sound,
+and a switch to compare.
+
 <p align="center">
   <img src="docs/images/timing.svg" width="820" alt="Each device is fed early by its own delay, so all of them play the same moment together">
 </p>
@@ -90,6 +110,7 @@ amount for each one, from what it reports (or what the microphone measured).
 | 🔁 Lines devices up by itself | ✅ | ❌ sliders by hand | ❌ delays by hand | ❌ delays by hand | ❌ |
 | 🎙️ Microphone sync | ✅ all at once, about a second | ❌ | ✅ one after another | ✅ one after another | ❌ |
 | 🔊 Equal loudness (Surround) | ✅ | ❌ | ❌ | ❌ | ❌ |
+| 🎬 Lip sync for video | ✅ | ❌ not meant for video | ❌ | ❌ | ❌ |
 | ⌨️ Volume keys keep working | ✅ | – | – | ⚠️ with Accessibility access | ❌ |
 | 📡 AirPlay, Sonos, Chromecast | ❌ | ✅ | ⚠️ AirPlay and Cast | ❌ | ❌ |
 | 🎚️ Equalizer | ❌ | ✅ | ✅ | ✅ | ❌ |
@@ -118,8 +139,9 @@ curl -fsSL https://raw.githubusercontent.com/therealjosemaria/SoundMaxxing/main/
 ```
 
 It gets Apple's free command line tools if the Mac doesn't have them yet (a window asks you to
-install them), builds SoundMaxxing for your Mac, puts it in Applications and in the Dock, and opens
-it. Run it again any time to update. Needs macOS 14.2 or later.
+install them), builds SoundMaxxing for your Mac, puts it in Applications and in the Dock, opens it,
+and offers lip sync for video (your Mac password, once). Run it again any time to update. Needs
+macOS 14.2 or later.
 
 **Or by hand**, from a copy of this repository:
 
@@ -146,8 +168,8 @@ In the panel: **Options (⋯) > Uninstall SoundMaxxing…**. Or in Terminal:
 curl -fsSL https://raw.githubusercontent.com/therealjosemaria/SoundMaxxing/main/uninstall.sh | bash
 ```
 
-Either one gives your Mac its sound back, moves the app to the Trash, and removes its Dock icon,
-login item, settings and permissions.
+Either one gives your Mac its sound back, moves the app to the Trash, and removes its lip-sync
+driver (your Mac asks for its password), Dock icon, login item, settings and permissions.
 
 ## Use
 
@@ -203,6 +225,8 @@ soundmaxxing sync            # line up every device from what it reports (no mic
 soundmaxxing connect "JBL Flip 6"
 soundmaxxing pages           # iPhones and iPads with the page open
 soundmaxxing tick-page iPhone
+soundmaxxing lipsync install # add lip sync for video (asks for the Mac password); then: on | off
+soundmaxxing uninstall       # remove everything
 ```
 
 ## How it works
@@ -229,6 +253,14 @@ soundmaxxing tick-page iPhone
   (clearing what a speaker built up, such as a Bluetooth speaker's buffer after a dropout), picks the
   shortest shared delay that covers everyone, and has each iPhone and iPad lock onto the Mac's clock
   again. Corrections made in Options > Fine-Tune Timing are kept.
+- **Lip sync:** a small audio driver (`Driver/`, an AudioServerPlugIn carried inside the app) adds an
+  output named SoundMaxxing that plays nothing itself. While Multi-Speaker plays it's the Mac's
+  output: apps play to it, SoundMaxxing captures their sound as always, and the output reports the
+  shared delay (plus the 23 ms an app's sound takes to reach the capture, measured) as its latency.
+  Video players already wait for an output's latency, as they do for Bluetooth headphones. The
+  output exists only while SoundMaxxing keeps it (a heartbeat each second), so if the app quits or
+  crashes it disappears within five seconds and macOS goes back to the Mac's own speakers. Its volume
+  is the volume keys', on the Mac speakers' own scale.
 - **Surround:** each device plays 0.6 s of soft pink noise in turn; the microphone measures it between
   300 Hz and 6 kHz, minus the room's own noise. The sliders are set so every device matches the
   quietest one (one far quieter than the rest stays at full instead), then it checks once more. The
@@ -365,7 +397,9 @@ On an older router, 2.4 GHz or a weak signal, expect a lower limit: the test abo
 
 ## Limits
 
-- With a long shared delay (a few hundred ms), video on the Mac can look out of step with its sound.
+- Without Lip Sync for Video, video on the Mac looks ahead of its sound by the shared delay (a few
+  hundred ms with a Bluetooth speaker). An app that ignores an output's latency (rare) stays ahead
+  even with it.
 - iPhones and iPads: a phone call, Siri or another app's sound pauses the page; it resumes on its own
   when iOS allows, otherwise its button shows Resume.
 - Without the microphone, SoundMaxxing can only use the delay a device reports or a typical one.
@@ -421,15 +455,18 @@ Updated with every change.
 - In the Dock: clicking it (or opening the app) opens the panel; at login it stays in the menu bar.
 - One-line install (`install.sh`): command line tools if needed, a build for that Mac, Applications,
   the Dock. One-line uninstall too (`uninstall.sh`, or Options > Uninstall SoundMaxxing…).
-- Logo: the S and the M the same height and stroke.
+- Logo: the S and the M upright (their uprights at 90 degrees), the same stroke, the S a touch
+  smaller so the two read the same size.
 - Load test written up with the setup, charts, the per-step results, how the limit is set, and the
   trade-offs.
 - Colours: the panel keeps macOS's own (your accent colour, orange for the microphone); the logo is
   black and white, and the iPhone and iPad page and these pictures use Apple's system blue, black,
   white and grey.
 - Pictures for this page come from the app itself (`SOUNDMAXXING_DEMO`, with example devices).
-- Lip sync for video on the developer's Mac. A local audio driver (kept out of this repository) adds
-  an output while Multi-Speaker plays; the Mac plays to it, and it tells apps the
+- Lip sync for video, for everyone: the driver (`Driver/`) ships inside the app, Options > Lip Sync for
+  Video installs it with one password prompt, the installer offers it, uninstalling removes it, and
+  its volume follows the Mac speakers' own curve. A live demo (`docs/demo`) shows it on a phone.
+  How it works: it adds an output while Multi-Speaker plays; the Mac plays to it, and it tells apps the
   shared delay plus 23.3 ms (measured: the time an app's sound takes to reach the capture), so video
   players hold the picture back to match. Checked with the machinery Safari's video player uses: the
   sound arrives 1 ms after its picture. Chrome sees the delay too. It adds no CPU load, and the
@@ -438,8 +475,6 @@ Updated with every change.
 
 **Next**
 
-- Next driver update: name the lip-sync output SoundMaxxing, and match the Mac's volume curve (its
-  on-screen volume reads 75% where the Mac's speakers read 56%, at the same loudness).
 - Restarting macOS's sound service gives a Bluetooth speaker a new device number, so its measured
   timing is dropped: keep it while the Bluetooth link stays up.
 - The first microphone Sync found the iPad's own delay report 17.6 ms short. If iPads are steadily

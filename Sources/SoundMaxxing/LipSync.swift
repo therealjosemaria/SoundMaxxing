@@ -1,17 +1,22 @@
 import CoreAudio
 import Foundation
 
-/// Lip sync for video, on a Mac that has SoundMaxxing's lip-sync output (a local audio driver, not part
-/// of this app). While Multi-Speaker plays, that output is the Mac's output: apps play to
-/// it, it plays nothing itself, and SoundMaxxing captures their sound as always. It tells apps the shared
-/// delay as its latency, the way Bluetooth headphones report theirs, so video players hold the picture
-/// back to match the speakers. Without the driver nothing here does anything.
+/// Lip sync for video, with SoundMaxxing's lip-sync output (the small audio driver in `Driver/`, carried
+/// inside the app and installed when lip sync is turned on). While Multi-Speaker plays, that output is the
+/// Mac's output: apps play to it, it plays nothing itself, and SoundMaxxing captures their sound as always.
+/// It tells apps the shared delay as its latency, the way Bluetooth headphones report theirs, so video
+/// players hold the picture back to match the speakers. Without the driver nothing here does anything.
 ///
 /// The output exists only while SoundMaxxing keeps it: a heartbeat every second. If SoundMaxxing quits
 /// or crashes, it goes away within five seconds and macOS falls back to another output.
 final class LipSyncOutput {
-    static let bundleID = "local.speakersync.SpeakerSyncDevice"
-    static let deviceUID = "SpeakerSync_Device"
+    static let bundleID = "io.github.therealjosemaria.SoundMaxxing.Driver"
+    static let deviceUID = "SoundMaxxing_Device"
+    /// Where macOS loads it from, and the copy inside the app.
+    static let installedPath = "/Library/Audio/Plug-Ins/HAL/SoundMaxxing.driver"
+    static var bundledDriver: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/Library/LipSync/SoundMaxxing.driver") }
+    /// The first version (named Speaker Sync), on the Mac it was made on: replaced when installing.
+    private static let earlierPath = "/Library/Audio/Plug-Ins/HAL/SpeakerSync.driver"
     /// From when an app's sound is due at this output to when the capture has it: measured 23.3 ms, the
     /// same every time (with the capture on this output's clock; 24.8 ms on the Mac's speakers' clock).
     static let captureOffsetMs = 23.3
@@ -37,6 +42,44 @@ final class LipSyncOutput {
     }
 
     static var isInstalled: Bool { plugIn != nil }
+
+    /// Whether the driver file is in place (macOS may not have loaded it yet).
+    static var isOnDisk: Bool { FileManager.default.fileExists(atPath: installedPath) }
+
+    /// Installs the driver from inside the app, with macOS's own password prompt, then restarts the Mac's
+    /// sound service so it loads (the sound stops for a few seconds). Returns false if cancelled or it
+    /// failed. Blocks while the prompt is up: call it off the main thread.
+    static func install() -> Bool {
+        guard FileManager.default.fileExists(atPath: bundledDriver.path) else { return false }
+        let hal = (installedPath as NSString).deletingLastPathComponent
+        let earlier = "[ \"$(/usr/bin/defaults read \(quote(earlierPath))/Contents/Info CFBundleIdentifier 2>/dev/null)\" = local.speakersync.SpeakerSyncDevice ] && rm -rf \(quote(earlierPath))"
+        return runAsAdmin([
+            "mkdir -p \(quote(hal))",
+            "{ \(earlier); true; }",
+            "rm -rf \(quote(installedPath))",
+            "cp -R \(quote(bundledDriver.path)) \(quote(installedPath))",
+            "chown -R root:wheel \(quote(installedPath))",
+            "killall coreaudiod",
+        ], prompt: "SoundMaxxing wants to add its lip-sync output, so video waits for your speakers.")
+    }
+
+    /// Removes the driver (macOS's password prompt), then restarts the Mac's sound service.
+    static func uninstall() -> Bool {
+        guard isOnDisk else { return true }
+        return runAsAdmin(["rm -rf \(quote(installedPath))", "killall coreaudiod"],
+                          prompt: "SoundMaxxing wants to remove its lip-sync output.")
+    }
+
+    private static func quote(_ path: String) -> String { "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+
+    private static func runAsAdmin(_ commands: [String], prompt: String) -> Bool {
+        let shell = commands.joined(separator: " && ")
+        let escaped = { (text: String) in text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") }
+        let source = "do shell script \"\(escaped(shell))\" with prompt \"\(escaped(prompt))\" with administrator privileges"
+        var error: NSDictionary?
+        NSAppleScript(source: source)?.executeAndReturnError(&error)
+        return error == nil
+    }
 
     /// The output, while it exists.
     static var device: AudioObjectID? { Audio.device(uid: deviceUID) }

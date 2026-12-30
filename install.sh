@@ -4,8 +4,9 @@
 #   curl -fsSL https://raw.githubusercontent.com/therealjosemaria/SoundMaxxing/main/install.sh | bash
 #
 # It gets Apple's free command line tools if they're missing (a window asks you to install them),
-# downloads SoundMaxxing, builds it for this Mac, puts it in Applications and in the Dock, and opens it.
-# Running it again updates SoundMaxxing. SOUNDMAXXING_NO_DOCK=1 leaves the Dock alone.
+# downloads SoundMaxxing, builds it for this Mac, puts it in Applications and in the Dock, opens it, and
+# offers lip sync for video. Running it again updates SoundMaxxing. SOUNDMAXXING_NO_DOCK=1 leaves the Dock
+# alone; SOUNDMAXXING_NO_LIPSYNC=1 skips the lip-sync question.
 set -euo pipefail
 
 REPO="therealjosemaria/SoundMaxxing"
@@ -53,6 +54,27 @@ if len(kept) != len(recent):
     subprocess.run(["defaults", "import", "com.apple.dock", "-"], input=plistlib.dumps(dock), check=True)
 PY
   killall Dock 2>/dev/null || true
+fi
+
+# Lip sync for video: a small audio driver (macOS asks for the Mac's password once). Offered when there's
+# someone to answer; SOUNDMAXXING_NO_LIPSYNC=1 skips it.
+DRIVER=/Library/Audio/Plug-Ins/HAL/SoundMaxxing.driver
+BUNDLED="/Applications/SoundMaxxing.app/Contents/Library/LipSync/SoundMaxxing.driver"
+if [[ -z "${SOUNDMAXXING_NO_LIPSYNC:-}" ]] && { true < /dev/tty; } 2>/dev/null; then
+  question=""
+  if [[ ! -d "$DRIVER" ]]; then
+    question="Add lip sync for video? It adds a small audio driver and asks for your Mac password once. [Y/n] "
+  elif ! cmp -s "$DRIVER/Contents/MacOS/SoundMaxxingDriver" "$BUNDLED/Contents/MacOS/SoundMaxxingDriver"; then
+    question="Update the lip-sync driver too? It asks for your Mac password once. [Y/n] "
+  fi
+  if [[ -n "$question" ]]; then
+    printf '\n%s' "$question"
+    read -r answer < /dev/tty || answer=n
+    if [[ ! "$answer" =~ ^[Nn] ]]; then
+      /Applications/SoundMaxxing.app/Contents/MacOS/SoundMaxxing lipsync install \
+        || echo "Skipped. Turn it on later in the panel: Options > Lip Sync for Video."
+    fi
+  fi
 fi
 
 step "SoundMaxxing is installed."

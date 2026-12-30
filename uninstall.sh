@@ -3,8 +3,9 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/therealjosemaria/SoundMaxxing/main/uninstall.sh | bash
 #
-# Quits it (your Mac's sound goes back to normal), then removes the app (to the Trash), its Dock icon,
-# its login item, its settings, its permissions and the source install.sh downloaded.
+# Quits it (your Mac's sound goes back to normal), then removes the app (to the Trash), its lip-sync
+# driver (macOS asks for the password), its Dock icon, login item, settings, permissions and the source
+# install.sh downloaded.
 # The same as Options > Uninstall SoundMaxxing… in its panel.
 set -uo pipefail
 
@@ -19,6 +20,10 @@ else
   defaults delete "$ID" >/dev/null 2>&1
   tccutil reset All "$ID" >/dev/null 2>&1
   rm -rf "$HOME/Library/Application Support/SoundMaxxing"
+  if [[ -d /Library/Audio/Plug-Ins/HAL/SoundMaxxing.driver ]]; then
+    echo "Removing the lip-sync driver: type your Mac password."
+    sudo rm -rf /Library/Audio/Plug-Ins/HAL/SoundMaxxing.driver < /dev/tty && sudo killall coreaudiod < /dev/tty
+  fi
   /usr/bin/python3 - <<'PY' 2>/dev/null && killall Dock 2>/dev/null
 import plistlib, subprocess
 dock = plistlib.loads(subprocess.run(["defaults", "export", "com.apple.dock", "-"], capture_output=True, check=True).stdout)

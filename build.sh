@@ -31,6 +31,11 @@ for arch in "${ARCHS[@]}"; do
 done
 lipo -create -output "$BIN" "${ARCHS[@]/#/build/obj/SoundMaxxing-}"
 
+# The lip-sync output (Driver/), carried inside the app; it installs it when lip sync is turned on.
+SOUNDMAXXING_ARCHS="${ARCHS[*]}" Driver/build.sh
+mkdir -p "$APP/Contents/Library/LipSync"
+cp -R build/SoundMaxxing.driver "$APP/Contents/Library/LipSync/"
+
 # Optional Control Center switch.
 IDENTITY=$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/ {print $2; exit}')
 TEAM=""

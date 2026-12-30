@@ -1,17 +1,18 @@
 import AppKit
 import ServiceManagement
 
-/// Removes SoundMaxxing completely: the app (to the Trash), its Dock icon, its login item, its settings,
-/// its permissions, and the source install.sh downloaded. Used by Options > Uninstall SoundMaxxing… and
+/// Removes SoundMaxxing completely: the app (to the Trash), its lip-sync driver, its Dock icon, its login
+/// item, its settings, its permissions, and the source install.sh downloaded. Used by Options > Uninstall SoundMaxxing… and
 /// `soundmaxxing uninstall`; uninstall.sh does the same from Terminal.
 enum Uninstaller {
     /// What it removes, for the confirmation.
-    static let summary = "The app, its Dock icon, its settings and its permissions. Your speakers go back to normal."
+    static let summary = "The app, its lip-sync driver, its Dock icon, its settings and its permissions. Your speakers go back to normal."
 
     static func run() {
         let bundleID = Bundle.main.bundleIdentifier ?? "io.github.therealjosemaria.SoundMaxxing"
         let appURL = Bundle.main.bundleURL
         try? SMAppService.mainApp.unregister()
+        _ = LipSyncOutput.uninstall()  // macOS asks for the password if the driver is installed
         removeFromDock()
         UserDefaults.standard.removePersistentDomain(forName: bundleID)
         UserDefaults.standard.synchronize()
