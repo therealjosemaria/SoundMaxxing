@@ -6,8 +6,8 @@
       <stop offset="1" stop-color="#8e8e93" stop-opacity="0.42"/>
     </linearGradient>
     <linearGradient id="own" x1="0" x2="1">
-      <stop offset="0" stop-color="#2a4b86"/>
-      <stop offset="1" stop-color="#1e3a6e"/>
+      <stop offset="0" stop-color="#0a84ff"/>
+      <stop offset="1" stop-color="#007aff"/>
     </linearGradient>
   </defs>
   <style>
@@ -20,8 +20,8 @@
   <!-- time axis: 0 ms at x=230, 300 ms at x=830 (2 px per ms) -->
   <text x="230" y="28" class="small" text-anchor="middle">captured</text>
   <line x1="230" y1="38" x2="230" y2="272" stroke="#808a96" stroke-width="1.5" stroke-dasharray="4 5"/>
-  <text x="830" y="28" class="small" text-anchor="middle" style="font-weight:600; fill:#4a6aa8">heard together</text>
-  <line x1="830" y1="38" x2="830" y2="272" stroke="#4a6aa8" stroke-width="3"/>
+  <text x="830" y="28" class="small" text-anchor="middle" style="font-weight:600; fill:#0a84ff">heard together</text>
+  <line x1="830" y1="38" x2="830" y2="272" stroke="#0a84ff" stroke-width="3"/>
 
   <!-- MacBook Pro Speakers: 16 ms own delay -->
   <text x="20" y="70" class="label">Mac speakers</text>

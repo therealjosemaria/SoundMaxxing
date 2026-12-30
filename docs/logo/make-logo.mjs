@@ -48,18 +48,18 @@ function mark(color, strokeWidth) {
   return paths.map(d => `<path d="${d}" fill="none" stroke="${color}" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round"/>`).join('\n    ');
 }
 
-// The mark on its own (navy), with room for the stroke.
+// The mark on its own (black), with room for the stroke.
 const pad = 24;
 writeFileSync(join(here, 'logo.svg'),
 `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${minX - pad} ${minY - pad} ${width + 2 * pad} ${height + 2 * pad}" width="${Math.round(width + 2 * pad)}" height="${Math.round(height + 2 * pad)}">
   <title>SoundMaxxing</title>
   <g>
-    ${mark('#1e3a6e', 15)}
+    ${mark('#000000', 15)}
   </g>
 </svg>
 `);
 
-// The app icon: the mark in white on a navy squircle, on Apple's icon grid (824 of 1024, radius 185).
+// The app icon: the mark in white on a black squircle, on Apple's icon grid (824 of 1024, radius 185).
 const size = 1024, inset = 100, shapeSize = size - 2 * inset;
 const scale = Math.min(shapeSize * 0.66 / width, shapeSize * 0.66 / height);
 const tx = size / 2 - (minX + width / 2) * scale, ty = size / 2 - (minY + height / 2) * scale + 6;
@@ -67,9 +67,9 @@ writeFileSync(join(here, 'icon.svg'),
 `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}">
   <title>SoundMaxxing</title>
   <defs>
-    <linearGradient id="navy" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#26457f"/>
-      <stop offset="1" stop-color="#0f1f40"/>
+    <linearGradient id="black" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2c2c2e"/>
+      <stop offset="1" stop-color="#000000"/>
     </linearGradient>
     <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#ffffff" stop-opacity="0.10"/>
@@ -79,9 +79,9 @@ writeFileSync(join(here, 'icon.svg'),
       <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity="0.30"/>
     </filter>
   </defs>
-  <rect x="${inset}" y="${inset}" width="${shapeSize}" height="${shapeSize}" rx="185" fill="url(#navy)" filter="url(#drop)"/>
+  <rect x="${inset}" y="${inset}" width="${shapeSize}" height="${shapeSize}" rx="185" fill="url(#black)" filter="url(#drop)"/>
   <rect x="${inset}" y="${inset}" width="${shapeSize}" height="${shapeSize}" rx="185" fill="url(#sheen)"/>
-  <rect x="${inset + 1.5}" y="${inset + 1.5}" width="${shapeSize - 3}" height="${shapeSize - 3}" rx="183.5" fill="none" stroke="#ffffff" stroke-opacity="0.08" stroke-width="3"/>
+  <rect x="${inset + 1.5}" y="${inset + 1.5}" width="${shapeSize - 3}" height="${shapeSize - 3}" rx="183.5" fill="none" stroke="#ffffff" stroke-opacity="0.12" stroke-width="3"/>
   <g transform="translate(${tx.toFixed(1)} ${ty.toFixed(1)}) scale(${scale.toFixed(4)})">
     ${mark('#ffffff', (30 / scale).toFixed(2))}
   </g>

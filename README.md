@@ -239,7 +239,7 @@ soundmaxxing tick-page iPhone
   wait gets in once the network has been calm for a minute, and the limit goes back down if that
   brought strain. The test runs again if the Mac's own signal changes a lot (it was moved).
 - **A busy network:** new devices wait while any playing one shows strain. A device that keeps
-  breaking up even with lighter sound is paused (its icon turns grey) and resumes on its own after
+  breaking up even with lighter sound is paused (its icon turns orange) and resumes on its own after
   30 seconds of calm, longer if it breaks up again. That device usually has the weakest signal, and
   a weak signal takes the most airtime, so pausing it frees the most room for everyone. None of this
   is shown as text in the panel.
@@ -326,8 +326,9 @@ Updated with every change.
 - Renamed from Speaker Sync to SoundMaxxing; settings and paired iPhones and iPads carry over.
 - Logo: the hand-drawn S (with its line through it) and two-loop M, traced from the founder's sketch
   ([`docs/logo`](docs/logo): `make-logo.mjs` draws it, `render-icons.mjs` makes the app icon).
-- One palette everywhere: black, white and grey with navy blue, on macOS's own controls (the panel,
-  the iPhone and iPad page, the icon and these pictures).
+- Colours: the panel keeps macOS's own (your accent colour, orange for the microphone); the logo is
+  black and white, and the iPhone and iPad page and these pictures use Apple's system blue, black,
+  white and grey.
 - Pictures for this page come from the app itself (`SOUNDMAXXING_DEMO`, with example devices).
 - Lip sync for video on the developer's Mac. A local audio driver (kept out of this repository) adds
   an output while Multi-Speaker plays; the Mac plays to it, and it tells apps the
