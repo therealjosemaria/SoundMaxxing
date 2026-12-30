@@ -24,8 +24,6 @@
 	<string>1</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>13.0</string>
-	<key>LSUIElement</key>
-	<true/>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>SoundMaxxing sends your Mac's sound to the iPhones and iPads you tick.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>

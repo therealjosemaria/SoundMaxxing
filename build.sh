@@ -2,6 +2,7 @@
 # Builds "SoundMaxxing.app" into ./build (Apple silicon + Intel).
 # usage: ./build.sh            build only
 #        ./build.sh install    build, copy to /Applications and start it
+# Or install it in one go with install.sh (see the README).
 #
 # With full Xcode and an "Apple Development" signing identity, it also builds the Control Center
 # switch (macOS 26+) and signs with that identity. Otherwise the app is ad-hoc signed without it.
@@ -21,12 +22,14 @@ cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/player.html "$APP/Contents/Resources/player.html"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
-for arch in arm64 x86_64; do
+# SOUNDMAXXING_ARCHS="arm64" builds for one kind of Mac only (faster; install.sh does that).
+ARCHS=(${SOUNDMAXXING_ARCHS:-arm64 x86_64})
+for arch in "${ARCHS[@]}"; do
   echo "Compiling for $arch..."
   swiftc -O -swift-version 5 -target "$arch-apple-macos$MIN_MACOS" \
     -o "build/obj/SoundMaxxing-$arch" Sources/SoundMaxxing/*.swift
 done
-lipo -create -output "$BIN" build/obj/SoundMaxxing-arm64 build/obj/SoundMaxxing-x86_64
+lipo -create -output "$BIN" "${ARCHS[@]/#/build/obj/SoundMaxxing-}"
 
 # Optional Control Center switch.
 IDENTITY=$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/ {print $2; exit}')

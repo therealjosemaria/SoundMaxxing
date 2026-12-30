@@ -34,6 +34,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         terminationSignal = source
         if let scene = TestOptions.demo { return AppModel.shared.startDemo(scene) }
         AppModel.shared.start()
+        // Opened by hand (the Dock, Launchpad, Finder, the installer): show the panel at once. Not when
+        // macOS opens it at login.
+        if !Self.launchedAtLogin {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { AppModel.shared.showPanel() }
+        }
+    }
+
+    /// Clicking the Dock icon (or opening the app again) opens the panel in the menu bar.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        AppModel.shared.showPanel()
+        return false
+    }
+
+    /// macOS opened the app at login ("Open at Login"), rather than someone opening it.
+    private static var launchedAtLogin: Bool {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent,
+              event.eventID == AEEventID(kAEOpenApplication) else { return false }
+        return event.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == OSType(keyAELaunchedAsLogInItem)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -430,6 +448,33 @@ final class AppModel: ObservableObject {
             .sorted { ($0.screen?.backingScaleFactor ?? 1) > ($1.screen?.backingScaleFactor ?? 1) }
         for window in icons {
             if let found = button(in: window.contentView) { return found.performClick(nil) }
+        }
+    }
+
+    /// The panel's window, while it's open.
+    private static var panelWindow: NSWindow? {
+        NSApp.windows.first { window in
+            window.isVisible && !String(describing: type(of: window)).contains("StatusBar") && window.frame.width >= 300
+                && window.frame.width <= 340
+        }
+    }
+
+    /// Opens the panel under the menu bar icon, on the screen you're using (the one with the pointer).
+    func showPanel() {
+        if let open = Self.panelWindow {
+            NSApp.activate(ignoringOtherApps: true)
+            return open.makeKeyAndOrderFront(nil)
+        }
+        Self.clickMenuBarIcon()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            // The screen the panel is on, from where it is (its `screen` can lag just after it opens).
+            func screen(at point: NSPoint) -> NSScreen? { NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) } }
+            guard let panel = Self.panelWindow, let from = screen(at: NSPoint(x: panel.frame.midX, y: panel.frame.maxY - 4)),
+                  let here = screen(at: NSEvent.mouseLocation), here != from else { return }
+            // Same distance from the right edge as on the icon's screen, just under this screen's menu bar.
+            let fromRight = from.frame.maxX - panel.frame.minX
+            let x = min(max(here.frame.maxX - fromRight, here.frame.minX + 8), here.frame.maxX - panel.frame.width - 8)
+            panel.setFrameTopLeftPoint(NSPoint(x: x, y: here.visibleFrame.maxY))
         }
     }
 

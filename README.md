@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="#install">Install</a> ·
+  <a href="#install">Install in one line</a> ·
   <a href="#features">Features</a> ·
   <a href="#how-it-compares">How it compares</a> ·
   <a href="#how-it-works">How it works</a>
@@ -27,7 +27,7 @@
   <tr>
     <td width="46%"><img src="docs/images/panel-dark.png" alt="The panel: Multi-Speaker on, five devices ticked, each with its own volume"></td>
     <td>
-      <h3>One switch, every speaker</h3>
+      <h3>🔊 One switch, every speaker</h3>
       <p>Turn on <b>Multi-Speaker</b> and tick what should play: the Mac's speakers, a Bluetooth speaker,
       a monitor or TV, iPhones and iPads. Each gets its own slider.</p>
       <p>The volume keys keep working and turn everything up or down together, keeping the balance.
@@ -36,7 +36,7 @@
   </tr>
   <tr>
     <td>
-      <h3>iPhones and iPads join through Safari</h3>
+      <h3>📱 iPhones and iPads join through Safari</h3>
       <p>Click <b>+</b>, scan the code with the phone's camera, tap play. No app to install.</p>
       <p>It keeps playing with the screen locked, shows Play and Stop on the lock screen, and gets
       a short name like "iPhone 1" that you can rename.</p>
@@ -46,12 +46,12 @@
   <tr>
     <td align="center"><img src="docs/images/microphone-dark.png" width="300" alt="The microphone question: Allow Once, Always Allow, Don't Allow"></td>
     <td>
-      <h3>Sync in about a second</h3>
+      <h3>⏱️ Sync in about a second</h3>
       <p>Every device is lined up on its own from the delay it reports, so nothing echoes. Click
       <b>Sync</b> and, if you let it, the microphone hears a quiet click from each device and fixes
       what devices don't report (Bluetooth speakers add their own). The music pauses for about a
       second.</p>
-      <h3>Surround</h3>
+      <h3>🎧 Surround</h3>
       <p>Soft noise from each device in turn, measured by the microphone, sets the sliders so every
       speaker is equally loud where you sit. It sounds like one system.</p>
       <p>The microphone is used only when you allow it (<b>Allow Once</b> or <b>Always Allow</b>),
@@ -69,27 +69,31 @@ amount for each one, from what it reports (or what the microphone measured).
 
 **And under the hood**
 
-- Lossless sound to iPhones and iPads, with high-quality sample rate conversion everywhere.
-- Wi‑Fi that holds up: the music is sent as priority traffic, each network gets a device limit
+- 🎼 Lossless sound to iPhones and iPads, with high-quality sample rate conversion everywhere.
+- 📶 Wi‑Fi that holds up: the music is sent as priority traffic, each network gets a device limit
   (up to 24 by default, tested silently), and a phone that can't keep up gets lighter sound
   instead of dropouts.
-- Follows changes by itself: a speaker reconnecting, a sample rate change, an iPad switching to
+- 🔄 Follows changes by itself: a speaker reconnecting, a sample rate change, an iPad switching to
   Bluetooth headphones.
-- Paired Bluetooth speakers show up even when disconnected; ticking one connects it.
-- On macOS 26, a **Multi-Speaker** switch for Control Center, and a command line (`soundmaxxing`).
+- 🔵 Paired Bluetooth speakers show up even when disconnected; ticking one connects it.
+- 🖥️ In the Dock and the menu bar; on macOS 26, a **Multi-Speaker** switch for Control Center; and a
+  command line (`soundmaxxing`).
 
 ## How it compares
 
-| | SoundMaxxing | [Airfoil](https://rogueamoeba.com/airfoil/mac/) | [AudioSync](https://getaudiosync.vercel.app/) | [ULTRABASS:9000](https://github.com/nelitow/ultrabass9000) | Multi-Output Device |
-| --- | --- | --- | --- | --- | --- |
-| Price | Free, open source | Paid | Free, open source (beta) | Free, open source | Built into macOS |
-| Mac speakers, Bluetooth, displays | Yes | Yes | Yes | Yes | Yes |
-| iPhones and iPads as speakers | Yes, in Safari | With its Satellite app | No | No | No |
-| AirPlay, Sonos, Chromecast | No | Yes | AirPlay and Google Cast | No | No |
-| Lines devices up | By itself, or microphone in about a second | Sliders by hand | Microphone, one speaker at a time | Microphone sweep | No |
-| Equal loudness (Surround) | Yes | No | No | No | No |
-| Equalizer | No | Yes | Yes | Yes, per device | No |
-| Volume keys | Keep working | | | With Accessibility access | Stop working |
+| | **SoundMaxxing** | [Airfoil](https://rogueamoeba.com/airfoil/mac/) | [AudioSync](https://getaudiosync.vercel.app/) | [ULTRABASS:9000](https://github.com/nelitow/ultrabass9000) | Multi-Output Device |
+| --- | :---: | :---: | :---: | :---: | :---: |
+| 💸 Free and open source | ✅ | ❌ paid | ✅ beta | ✅ | ✅ built in |
+| 🔈 Mac speakers, Bluetooth, monitors and TVs | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 📱 iPhones and iPads as speakers | ✅ in Safari | ⚠️ needs its app | ❌ | ❌ | ❌ |
+| 🔁 Lines devices up by itself | ✅ | ❌ sliders by hand | ❌ delays by hand | ❌ delays by hand | ❌ |
+| 🎙️ Microphone sync | ✅ all at once, about a second | ❌ | ✅ one after another | ✅ one after another | ❌ |
+| 🔊 Equal loudness (Surround) | ✅ | ❌ | ❌ | ❌ | ❌ |
+| ⌨️ Volume keys keep working | ✅ | – | – | ⚠️ with Accessibility access | ❌ |
+| 📡 AirPlay, Sonos, Chromecast | ❌ | ✅ | ⚠️ AirPlay and Cast | ❌ | ❌ |
+| 🎚️ Equalizer | ❌ | ✅ | ✅ | ✅ | ❌ |
+
+✅ yes · ⚠️ partly · ❌ no · – not stated by its maker
 
 SoundMaxxing is for the speakers around you: what the Mac can play to, plus the phones and tablets
 already in the room, lined up without fiddling. If you have AirPlay or Sonos speakers, Airfoil or
@@ -106,7 +110,17 @@ AudioSync can reach them and SoundMaxxing can't.
 
 ## Install
 
-You need macOS 14.2 or later and Apple's free developer tools (`xcode-select --install`). Then:
+**One line.** Paste this in Terminal (Applications > Utilities) and press Return:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/therealjosemaria/SoundMaxxing/main/install.sh | bash
+```
+
+It gets Apple's free command line tools if the Mac doesn't have them yet (a window asks you to
+install them), builds SoundMaxxing for your Mac, puts it in Applications and in the Dock, and opens
+it. Run it again any time to update. Needs macOS 14.2 or later.
+
+**Or by hand**, from a copy of this repository:
 
 ```sh
 git clone https://github.com/therealjosemaria/SoundMaxxing.git
@@ -114,22 +128,20 @@ cd SoundMaxxing
 ./build.sh install
 ```
 
-This builds the app, copies it to `/Applications` and starts it. A speaker icon appears in the
-menu bar.
-
 - macOS shows the permission prompts (sound recording, Bluetooth, microphone) to signed apps, so
   `build.sh` signs with your "Apple Development" certificate when you have one: it's free with any
   Apple ID in Xcode > Settings > Accounts.
 - The Control Center switch is built when the full Xcode app,
   [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`) and that certificate
   are on the Mac.
-- There's no ready-made download yet: an app others can just open needs Apple's paid Developer ID
-  and notarization.
+- There's no ready-made download to double-click yet: one that opens without warnings needs Apple's
+  paid Developer ID and notarization.
 
 ## Use
 
-Click the speaker icon, turn on **Multi-Speaker** and tick the speakers you want. Each one has its
-own volume slider. If they ever sound out of step, click **Sync**.
+Click SoundMaxxing in the Dock (or the speaker icon in the menu bar): its panel opens under the menu
+bar icon. Turn on **Multi-Speaker** and tick the speakers you want. Each one has its own volume
+slider. If they ever sound out of step, click **Sync**.
 
 macOS asks for permissions the first time:
 
@@ -326,6 +338,9 @@ Updated with every change.
 - Renamed from Speaker Sync to SoundMaxxing; settings and paired iPhones and iPads carry over.
 - Logo: the hand-drawn S (with its line through it) and two-loop M, traced from the founder's sketch
   ([`docs/logo`](docs/logo): `make-logo.mjs` draws it, `render-icons.mjs` makes the app icon).
+- In the Dock: clicking it (or opening the app) opens the panel; at login it stays in the menu bar.
+- One-line install (`install.sh`): command line tools if needed, a build for that Mac, Applications,
+  the Dock.
 - Colours: the panel keeps macOS's own (your accent colour, orange for the microphone); the logo is
   black and white, and the iPhone and iPad page and these pictures use Apple's system blue, black,
   white and grey.
