@@ -11,7 +11,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..', '..');
 const svg = readFileSync(join(here, 'icon.svg'), 'utf8');
 const markStroke = +svg.match(/stroke="#ffffff" stroke-width="([\d.]+)"/)[1];
-const thicker = px => (px <= 16 ? 2.2 : px <= 32 ? 1.7 : px <= 64 ? 1.3 : px <= 128 ? 1.1 : 1);
+const thicker = px => (px <= 16 ? 1.35 : px <= 32 ? 1.2 : px <= 64 ? 1.1 : 1);
 
 const work = join(tmpdir(), 'soundmaxxing-icons');
 rmSync(work, { recursive: true, force: true });

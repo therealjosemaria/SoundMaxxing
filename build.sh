@@ -2,12 +2,21 @@
 # Builds "SoundMaxxing.app" into ./build (Apple silicon + Intel).
 # usage: ./build.sh            build only
 #        ./build.sh install    build, copy to /Applications and start it
+#        ./build.sh release    the download install.sh uses: Apple silicon and Intel, ad-hoc signed (no
+#                              certificate, so no name or email inside), zipped to build/SoundMaxxing.zip
 # Or install it in one go with install.sh (see the README).
 #
 # With full Xcode and an "Apple Development" signing identity, it also builds the Control Center
-# switch (macOS 26+) and signs with that identity. Otherwise the app is ad-hoc signed without it.
+# switch (macOS 26+) and signs with that identity. Otherwise (and always for a release) the app is
+# ad-hoc signed without it. SOUNDMAXXING_SIGN=- forces ad-hoc signing.
 set -euo pipefail
 cd "$(dirname "$0")"
+
+MODE="${1:-}"
+if [[ "$MODE" == "release" ]]; then
+  unset SOUNDMAXXING_ARCHS
+  export SOUNDMAXXING_SIGN=-
+fi
 
 APP="build/SoundMaxxing.app"
 BIN="$APP/Contents/MacOS/SoundMaxxing"
@@ -37,7 +46,10 @@ mkdir -p "$APP/Contents/Library/LipSync"
 cp -R build/SoundMaxxing.driver "$APP/Contents/Library/LipSync/"
 
 # Optional Control Center switch.
-IDENTITY=$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/ {print $2; exit}')
+IDENTITY=""
+if [[ "${SOUNDMAXXING_SIGN:-}" != "-" ]]; then
+  IDENTITY=$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/ {print $2; exit}')
+fi
 TEAM=""
 if [[ -n "$IDENTITY" ]]; then
   # The team ID isn't in the identity's name; sign a scratch file to read it.
@@ -62,7 +74,14 @@ else
 fi
 echo "Built $APP"
 
-if [[ "${1:-}" == "install" ]]; then
+if [[ "$MODE" == "release" ]]; then
+  codesign --verify --deep --strict "$APP"
+  rm -f build/SoundMaxxing.zip
+  ditto -c -k --keepParent --norsrc --noextattr --noqtn --noacl "$APP" build/SoundMaxxing.zip  # no Mac-only extras
+  echo "Built build/SoundMaxxing.zip"
+fi
+
+if [[ "$MODE" == "install" ]]; then
   pkill -x SoundMaxxing 2>/dev/null || true
   for _ in {1..50}; do pgrep -x SoundMaxxing >/dev/null || break; sleep 0.1; done  # let it hand back the sound
   rm -rf "/Applications/SoundMaxxing.app"

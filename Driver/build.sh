@@ -16,6 +16,7 @@ for arch in "${ARCHS[@]}"; do
 done
 lipo -create -output "$OUT/Contents/MacOS/SoundMaxxingDriver" "${ARCHS[@]/#/../build/obj/SoundMaxxingDriver-}"
 
-IDENTITY=$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/ {print $2; exit}')
+# SOUNDMAXXING_SIGN=- signs it ad-hoc (the release does); otherwise an "Apple Development" identity if any.
+IDENTITY=${SOUNDMAXXING_SIGN:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/ {print $2; exit}')}
 codesign --force --timestamp=none --sign "${IDENTITY:--}" "$OUT"
 echo "Built $OUT"

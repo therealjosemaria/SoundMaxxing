@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="#install">Install in one line</a> ·
+  <a href="#install">Install in two steps</a> ·
   <a href="#features">Features</a> ·
   <a href="#how-it-compares">How it compares</a> ·
   <a href="#load-test">Load test</a> ·
@@ -77,10 +77,6 @@ to match. Measured with Apple's own video machinery (what Safari uses): the soun
 its picture. Turn it on in **Options > Lip Sync for Video**; it adds a small audio driver once (your
 Mac asks for its password).
 
-[▶︎ Try the live demo](https://therealjosemaria.github.io/SoundMaxxing/demo/) on your phone: an
-8-second clip of a trailer, muted, with subtitles and a pendulum that show when you'd hear the sound,
-and a switch to compare.
-
 <p align="center">
   <img src="docs/images/timing.svg" width="820" alt="Each device is fed early by its own delay, so all of them play the same moment together">
 </p>
@@ -97,8 +93,8 @@ amount for each one, from what it reports (or what the microphone measured).
 - 🔄 Follows changes by itself: a speaker reconnecting, a sample rate change, an iPad switching to
   Bluetooth headphones.
 - 🔵 Paired Bluetooth speakers show up even when disconnected; ticking one connects it.
-- 🖥️ In the Dock and the menu bar; on macOS 26, a **Multi-Speaker** switch for Control Center; and a
-  command line (`soundmaxxing`).
+- 🖥️ In the Dock and the menu bar, with a command line (`soundmaxxing`); built with Xcode, also a
+  **Multi-Speaker** switch for Control Center on macOS 26.
 
 ## How it compares
 
@@ -132,16 +128,19 @@ AudioSync can reach them and SoundMaxxing can't.
 
 ## Install
 
-**One line.** Paste this in Terminal (Applications > Utilities) and press Return:
+**Two steps, free:**
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/therealjosemaria/SoundMaxxing/main/install.sh | bash
-```
+1. Copy this line (the button at its right copies it):
 
-It gets Apple's free command line tools if the Mac doesn't have them yet (a window asks you to
-install them), builds SoundMaxxing for your Mac, puts it in Applications and in the Dock, opens it,
-and offers lip sync for video (your Mac password, once). Run it again any time to update. Needs
-macOS 14.2 or later.
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/therealjosemaria/SoundMaxxing/main/install.sh | bash
+   ```
+
+2. Paste it in Terminal (⌘Space, type Terminal, Return) and press Return.
+
+It downloads SoundMaxxing (one app for Apple silicon and Intel Macs), puts it in Applications and in
+the Dock, opens it, and offers lip sync for video (your Mac password, once). Nothing to build, no
+developer tools, no account. Run it again any time to update. Needs macOS 14.2 or later.
 
 **Or by hand**, from a copy of this repository:
 
@@ -151,14 +150,15 @@ cd SoundMaxxing
 ./build.sh install
 ```
 
-- macOS shows the permission prompts (sound recording, Bluetooth, microphone) to signed apps, so
-  `build.sh` signs with your "Apple Development" certificate when you have one: it's free with any
-  Apple ID in Xcode > Settings > Accounts.
-- The Control Center switch is built when the full Xcode app,
-  [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`) and that certificate
-  are on the Mac.
-- There's no ready-made download to double-click yet: one that opens without warnings needs Apple's
-  paid Developer ID and notarization.
+- It needs Apple's free command line tools (`xcode-select --install`), and no certificate: macOS asks
+  for its permissions either way.
+- With the full Xcode app, [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`)
+  and a free "Apple Development" certificate (Xcode > Settings > Accounts), it also builds the
+  Control Center switch and signs with that certificate, so macOS keeps its permissions across
+  updates.
+- `./build.sh release` makes the download the Terminal line uses (`build/SoundMaxxing.zip`, on the
+  [Releases](https://github.com/therealjosemaria/SoundMaxxing/releases/latest) page): both kinds of
+  Mac, ad-hoc signed, without the Control Center switch.
 
 ## Uninstall
 
@@ -185,6 +185,8 @@ macOS asks for permissions the first time:
 | Bluetooth | List and connect your paired speakers |
 | Microphone | Only for Sync and Surround, and only when you allow it |
 
+After an update from the download, macOS asks for them again.
+
 **The microphone.** Sync and Surround ask first: *Allow Once*, *Always Allow* or *Don't Allow*
 (Options > Ask Before Using the Microphone turns the question back on). While it listens, about a
 second for Sync, the menu bar icon turns into a microphone and macOS shows its orange dot; then it's
@@ -208,8 +210,9 @@ and shows Play and Stop on the lock screen.
 
 ### Control Center switch (macOS 26)
 
-Open Control Center, click **Edit Controls**, search for "SoundMaxxing" and drag **Multi-Speaker**
-in. macOS doesn't let apps add items inside its own Bluetooth menu, so this is the closest option.
+In a build made with Xcode (see [Install](#install)): open Control Center, click **Edit Controls**,
+search for "SoundMaxxing" and drag **Multi-Speaker** in. macOS doesn't let apps add items inside its
+own Bluetooth menu, so this is the closest option.
 
 ## Command line
 
@@ -408,7 +411,8 @@ On an older router, 2.4 GHz or a weak signal, expect a lower limit: the test abo
   to automatic.
 - Timing is exact where the Mac (and its microphone) sits; every metre of extra distance to a speaker
   adds about 3 ms.
-- The app isn't notarized. Building from source works as shown above.
+- The app isn't notarized. The Terminal line installs it without questions; a copy downloaded with a
+  browser needs **Open Anyway** once, in System Settings > Privacy & Security.
 - macOS hides menu bar icons that don't fit (a MacBook's notch leaves little room), with no overflow
   menu. SoundMaxxing's icon starts next to Control Center to stay visible. On macOS 26 and earlier,
   `defaults -currentHost write -globalDomain NSStatusItemSpacing -int 8` and
@@ -450,13 +454,14 @@ Updated with every change.
   is full (macOS hides what doesn't fit, leftmost first; a MacBook's notch leaves little room).
   ⌘-drag moves it anywhere, and macOS remembers.
 - Renamed from Speaker Sync to SoundMaxxing; settings and paired iPhones and iPads carry over.
-- Logo: the hand-drawn S (with its line through it) and two-loop M, traced from the founder's sketch
-  ([`docs/logo`](docs/logo): `make-logo.mjs` draws it, `render-icons.mjs` makes the app icon).
 - In the Dock: clicking it (or opening the app) opens the panel; at login it stays in the menu bar.
-- One-line install (`install.sh`): command line tools if needed, a build for that Mac, Applications,
-  the Dock. One-line uninstall too (`uninstall.sh`, or Options > Uninstall SoundMaxxing…).
-- Logo: the S and the M upright (their uprights at 90 degrees), the same stroke, the S a touch
-  smaller so the two read the same size.
+- One-line uninstall (`uninstall.sh`, or Options > Uninstall SoundMaxxing…).
+- Logo: the founder's hand-drawn S (with its line through it) and two-loop M, redrawn as a monogram
+  from circles and their tangents: one stroke weight (a tenth of the height), upright, the same
+  height, two identical loops that cross their stems low, and at least a stroke of space everywhere,
+  so it stays clear at small sizes. The S's line hangs from its top curve and stops short of the
+  bottom, so it reads less like a dollar sign ([`docs/logo`](docs/logo): `make-logo.mjs` draws it,
+  `render-icons.mjs` makes the app icon).
 - Load test written up with the setup, charts, the per-step results, how the limit is set, and the
   trade-offs.
 - Colours: the panel keeps macOS's own (your accent colour, orange for the microphone); the logo is
@@ -465,13 +470,20 @@ Updated with every change.
 - Pictures for this page come from the app itself (`SOUNDMAXXING_DEMO`, with example devices).
 - Lip sync for video, for everyone: the driver (`Driver/`) ships inside the app, Options > Lip Sync for
   Video installs it with one password prompt, the installer offers it, uninstalling removes it, and
-  its volume follows the Mac speakers' own curve. A live demo (`docs/demo`) shows it on a phone.
+  its volume follows the Mac speakers' own curve.
   How it works: it adds an output while Multi-Speaker plays; the Mac plays to it, and it tells apps the
   shared delay plus 23.3 ms (measured: the time an app's sound takes to reach the capture), so video
   players hold the picture back to match. Checked with the machinery Safari's video player uses: the
   sound arrives 1 ms after its picture. Chrome sees the delay too. It adds no CPU load, and the
   volume stays where it was when it switches. `LipSync.swift` does nothing on a Mac without the
   driver.
+- Free install in two steps: copy the line, paste it in Terminal. It downloads a ready-made app
+  (`./build.sh release`: Apple silicon and Intel, ad-hoc signed, so no certificate, no account and no
+  name or email inside) from the Releases page, so no developer tools or building. Tested first: an
+  ad-hoc signed app gets macOS's sound recording prompt and captures the sound. An update clears
+  the app's old permissions so macOS asks again cleanly. If the download isn't there, it builds from
+  source as before.
+- The live demo page is gone; the two lip-sync screenshots show it.
 
 **Next**
 
@@ -481,7 +493,6 @@ Updated with every change.
   short by about that much, correct it automatically.
 - Check that the router honours the priority mark (a test with the iPad in a far room).
 - Test with an iPhone again.
-- A download that opens without building (needs Apple's Developer ID and notarization).
 
 ## License
 

@@ -57,7 +57,7 @@ final class LipSyncOutput {
             "mkdir -p \(quote(hal))",
             "{ \(earlier); true; }",
             "rm -rf \(quote(installedPath))",
-            "cp -R \(quote(bundledDriver.path)) \(quote(installedPath))",
+            "cp -RX \(quote(bundledDriver.path)) \(quote(installedPath))",  // -X: no "downloaded" mark on it
             "chown -R root:wheel \(quote(installedPath))",
             "killall coreaudiod",
         ], prompt: "SoundMaxxing wants to add its lip-sync output, so video waits for your speakers.")
