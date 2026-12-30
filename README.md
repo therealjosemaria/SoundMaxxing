@@ -1,0 +1,351 @@
+<p align="center">
+  <img src="docs/images/icon.png" width="128" alt="SoundMaxxing icon">
+</p>
+
+<h1 align="center">SoundMaxxing</h1>
+
+<p align="center">
+  <b>Your Mac's sound on every speaker at once, in perfect sync.</b><br>
+  Bluetooth speakers, the Mac's own speakers, monitors and TVs, and iPhones and iPads through Safari.
+  Any app, Spotify and YouTube included. Free and open source.
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#how-it-compares">How it compares</a> ·
+  <a href="#how-it-works">How it works</a>
+</p>
+
+<p align="center">
+  <img src="docs/images/hero.png" width="880" alt="The SoundMaxxing panel playing on five devices, next to an iPhone playing along">
+</p>
+
+## Features
+
+<table>
+  <tr>
+    <td width="46%"><img src="docs/images/panel-dark.png" alt="The panel: Multi-Speaker on, five devices ticked, each with its own volume"></td>
+    <td>
+      <h3>One switch, every speaker</h3>
+      <p>Turn on <b>Multi-Speaker</b> and tick what should play: the Mac's speakers, a Bluetooth speaker,
+      a monitor or TV, iPhones and iPads. Each gets its own slider.</p>
+      <p>The volume keys keep working and turn everything up or down together, keeping the balance.
+      A Bluetooth speaker's own buttons move its slider.</p>
+    </td>
+  </tr>
+  <tr>
+    <td>
+      <h3>iPhones and iPads join through Safari</h3>
+      <p>Click <b>+</b>, scan the code with the phone's camera, tap play. No app to install.</p>
+      <p>It keeps playing with the screen locked, shows Play and Stop on the lock screen, and gets
+      a short name like "iPhone 1" that you can rename.</p>
+    </td>
+    <td width="46%" align="center"><img src="docs/images/phone-play-light.png" width="200" alt="The phone page: one round play button"></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/images/microphone-dark.png" width="300" alt="The microphone question: Allow Once, Always Allow, Don't Allow"></td>
+    <td>
+      <h3>Sync in about a second</h3>
+      <p>Every device is lined up on its own from the delay it reports, so nothing echoes. Click
+      <b>Sync</b> and, if you let it, the microphone hears a quiet click from each device and fixes
+      what devices don't report (Bluetooth speakers add their own). The music pauses for about a
+      second.</p>
+      <h3>Surround</h3>
+      <p>Soft noise from each device in turn, measured by the microphone, sets the sliders so every
+      speaker is equally loud where you sit. It sounds like one system.</p>
+      <p>The microphone is used only when you allow it (<b>Allow Once</b> or <b>Always Allow</b>),
+      for a moment, then turns off. Nothing is recorded or saved.</p>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/images/timing.svg" width="820" alt="Each device is fed early by its own delay, so all of them play the same moment together">
+</p>
+
+Every device plays the same moment of the song: SoundMaxxing holds the sound back by just the right
+amount for each one, from what it reports (or what the microphone measured).
+
+**And under the hood**
+
+- Lossless sound to iPhones and iPads, with high-quality sample rate conversion everywhere.
+- Wi‑Fi that holds up: the music is sent as priority traffic, each network gets a device limit
+  (up to 24 by default, tested silently), and a phone that can't keep up gets lighter sound
+  instead of dropouts.
+- Follows changes by itself: a speaker reconnecting, a sample rate change, an iPad switching to
+  Bluetooth headphones.
+- Paired Bluetooth speakers show up even when disconnected; ticking one connects it.
+- On macOS 26, a **Multi-Speaker** switch for Control Center, and a command line (`soundmaxxing`).
+
+## How it compares
+
+| | SoundMaxxing | [Airfoil](https://rogueamoeba.com/airfoil/mac/) | [AudioSync](https://getaudiosync.vercel.app/) | [ULTRABASS:9000](https://github.com/nelitow/ultrabass9000) | Multi-Output Device |
+| --- | --- | --- | --- | --- | --- |
+| Price | Free, open source | Paid | Free, open source (beta) | Free, open source | Built into macOS |
+| Mac speakers, Bluetooth, displays | Yes | Yes | Yes | Yes | Yes |
+| iPhones and iPads as speakers | Yes, in Safari | With its Satellite app | No | No | No |
+| AirPlay, Sonos, Chromecast | No | Yes | AirPlay and Google Cast | No | No |
+| Lines devices up | By itself, or microphone in about a second | Sliders by hand | Microphone, one speaker at a time | Microphone sweep | No |
+| Equal loudness (Surround) | Yes | No | No | No | No |
+| Equalizer | No | Yes | Yes | Yes, per device | No |
+| Volume keys | Keep working | | | With Accessibility access | Stop working |
+
+SoundMaxxing is for the speakers around you: what the Mac can play to, plus the phones and tablets
+already in the room, lined up without fiddling. If you have AirPlay or Sonos speakers, Airfoil or
+AudioSync can reach them and SoundMaxxing can't.
+
+## Why
+
+- Spotify on a Mac can't list Bluetooth speakers. They aren't Spotify Connect devices, so Spotify
+  just plays through the Mac's sound output.
+- macOS can combine outputs into a "Multi-Output Device", but every speaker has its own delay
+  (a Bluetooth speaker is about 100 ms behind the Mac's speakers, a TV more), so they echo, and the
+  volume keys stop working.
+- SoundMaxxing plays the sound itself, on every speaker, on one shared timeline.
+
+## Install
+
+You need macOS 14.2 or later and Apple's free developer tools (`xcode-select --install`). Then:
+
+```sh
+git clone https://github.com/therealjosemaria/SoundMaxxing.git
+cd SoundMaxxing
+./build.sh install
+```
+
+This builds the app, copies it to `/Applications` and starts it. A speaker icon appears in the
+menu bar.
+
+- macOS shows the permission prompts (sound recording, Bluetooth, microphone) to signed apps, so
+  `build.sh` signs with your "Apple Development" certificate when you have one: it's free with any
+  Apple ID in Xcode > Settings > Accounts.
+- The Control Center switch is built when the full Xcode app,
+  [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`) and that certificate
+  are on the Mac.
+- There's no ready-made download yet: an app others can just open needs Apple's paid Developer ID
+  and notarization.
+
+## Use
+
+Click the speaker icon, turn on **Multi-Speaker** and tick the speakers you want. Each one has its
+own volume slider. If they ever sound out of step, click **Sync**.
+
+macOS asks for permissions the first time:
+
+| Permission | Why |
+| --- | --- |
+| System Audio Recording | Play the Mac's sound on every speaker |
+| Bluetooth | List and connect your paired speakers |
+| Microphone | Only for Sync and Surround, and only when you allow it |
+
+**The microphone.** Sync and Surround ask first: *Allow Once*, *Always Allow* or *Don't Allow*
+(Options > Ask Before Using the Microphone turns the question back on). While it listens, about a
+second for Sync, the menu bar icon turns into a microphone and macOS shows its orange dot; then it's
+off again. Without it, Sync still lines everything up from the delays devices report.
+
+With *Always Allow*, a device that needs it is also lined up when it starts playing: a Bluetooth
+speaker (its own delay isn't reported and changes each time it connects) or a TV or monitor that
+doesn't state its delay. iPhones, iPads, the Mac's speakers and AirPlay report theirs.
+
+Nothing is recorded or sent anywhere; the sound sent to iPhones and iPads stays on your local network.
+
+### iPhones and iPads
+
+1. Connect it to the same Wi‑Fi as the Mac.
+2. In the panel, click **+** and scan the code with its camera.
+3. Tap the play button on the page, then click **Allow** on the Mac.
+
+The page has one button: play or stop. Each device gets a short name ("iPad 1", "iPhone 2"); to
+rename one, hover over it in the panel and click the pencil. It keeps playing with the screen locked
+and shows Play and Stop on the lock screen.
+
+### Control Center switch (macOS 26)
+
+Open Control Center, click **Edit Controls**, search for "SoundMaxxing" and drag **Multi-Speaker**
+in. macOS doesn't let apps add items inside its own Bluetooth menu, so this is the closest option.
+
+## Command line
+
+The app's binary also takes commands:
+
+```sh
+alias soundmaxxing='/Applications/SoundMaxxing.app/Contents/MacOS/SoundMaxxing'
+soundmaxxing list            # speakers; [x] = ticked
+soundmaxxing select JBL "MacBook Pro Speakers"
+soundmaxxing on              # or: off
+soundmaxxing status          # each speaker's timing and volume
+soundmaxxing sync            # line up every device from what it reports (no microphone)
+soundmaxxing connect "JBL Flip 6"
+soundmaxxing pages           # iPhones and iPads with the page open
+soundmaxxing tick-page iPhone
+```
+
+## How it works
+
+- **One timeline:** a Core Audio process tap captures what the apps play (and mutes their own
+  output). SoundMaxxing plays it on every speaker itself. A sound captured at time C is heard on every
+  speaker at C + the shared delay: each speaker's callback knows when the samples it writes will be
+  heard (its timestamp plus its latency) and reads the capture at exactly that moment, resampling as
+  needed. Speakers can't drift apart, because their position comes from the Mac's clock every time.
+- **Timing, without listening:** each speaker is fed early by its own delay. macOS reports most of it.
+  What happens inside the speaker is added on top: a TV or monitor that states its audio delay in
+  its EDID (HDMI lip sync) gets that; other displays get a typical 70 ms; a Bluetooth speaker is
+  assumed to take 200 ms in all, of which macOS reports part. Every two seconds SoundMaxxing reads
+  all of this again and follows any change, such as a speaker reconnecting or a sample rate change.
+- **Sync with the microphone:** every device, and one reference (the Mac's own speakers when they
+  play), plays a quiet 30 ms click, 250 ms apart. The microphone is recorded inside the capture (never
+  started on its own: on macOS 26.6 that froze the audio service), so the clicks and the recording
+  share one clock. Each device is corrected by how far its click arrived from the reference's. The
+  music pauses for about a second. A Bluetooth speaker's measurement is kept only while it stays
+  connected (restarting SoundMaxxing keeps it). Turning the microphone on and off restarts the capture,
+  and for that moment the apps' sound would come out of the Mac's own output undelayed, so that output
+  is muted until the new capture is running (the same for a sample rate change).
+- **Sync without the microphone:** reads every delay again, starts each speaker's stream afresh
+  (clearing what a speaker built up, such as a Bluetooth speaker's buffer after a dropout), picks the
+  shortest shared delay that covers everyone, and has each iPhone and iPad lock onto the Mac's clock
+  again. Corrections made in Options > Fine-Tune Timing are kept.
+- **Surround:** each device plays 0.6 s of soft pink noise in turn; the microphone measures it between
+  300 Hz and 6 kHz, minus the room's own noise. The sliders are set so every device matches the
+  quietest one (one far quieter than the rest stays at full instead), then it checks once more. The
+  Mac's own speakers sit next to its microphone, so their reading is lowered by 9 dB.
+- **iPhones and iPads:** the page locks to the Mac's clock with ping round trips. Safari 18.4 and later
+  report their own output delay (much longer with Bluetooth headphones), and the Mac sends that
+  device's sound that much earlier. Older versions get a typical 30 ms.
+- **Sound quality:** every conversion uses a 64-tap windowed-sinc interpolator, flat to about 20 kHz
+  with unwanted tones below −94 dB. A speaker on the same clock as the capture (normally the Mac's own)
+  gets the samples exactly, with no conversion. iPhones and iPads get their sound already converted
+  to their own sample rate, so the browser never converts it (Safari would use linear
+  interpolation), and play it as one continuous stream with no seams between chunks.
+- **Sending to iPhones and iPads:** chunks of 1024 frames, 16-bit, compressed without loss in the
+  style of FLAC (mid/side channels, a fixed predictor, Rice codes): the same sound in less Wi‑Fi time,
+  about 1 Mbit/s per device for music (two-thirds of uncompressed), almost nothing for silence.
+- **Priority:** the WebSocket server runs on plain sockets (not Network.framework, which can't set the
+  mark), and every packet carries DSCP AF41 (interactive video). Routers map it to the Wi‑Fi video
+  queue for their half of the trip, and macOS sends it in the same queue from the Mac. When the Wi‑Fi
+  is full, the music goes first and other traffic (a movie, a download) waits a moment or steps down
+  its quality. Video players buffer ahead for exactly this; the music can't. Whether a router honors
+  the mark varies; most do.
+- **Watching each device:** the server knows when each device has acknowledged each message (TCP), so
+  it sees a queue building within a second. Sound older than a moment is dropped rather than sent
+  late. A device whose Wi‑Fi can't keep up gets 12-bit sound (then 10-bit), with dither, so it stays in
+  time with a little more hiss; it returns to full quality after 30 seconds of keeping up.
+- **How many devices:** each network (recognized by its router's hardware address, which needs no
+  permission) starts with a limit of 24 iPhones and iPads. The first time one plays on a new network,
+  a silent test of under 10 seconds sends it extra filler in steps (4 to 40 devices' worth) and stops
+  at the first sign of a queue. A network that can't carry about 40 devices' worth gets a lower limit,
+  so the music uses at most about half of what it can carry. The test never raises the limit, because
+  one device can't show the overhead of many separate phones; real use does: a device that has to
+  wait gets in once the network has been calm for a minute, and the limit goes back down if that
+  brought strain. The test runs again if the Mac's own signal changes a lot (it was moved).
+- **A busy network:** new devices wait while any playing one shows strain. A device that keeps
+  breaking up even with lighter sound is paused (its icon turns orange) and resumes on its own after
+  30 seconds of calm, longer if it breaks up again. That device usually has the weakest signal, and
+  a weak signal takes the most airtime, so pausing it frees the most room for everyone. None of this
+  is shown as text in the panel.
+- **Volume:** the volume keys turn every speaker down by the same number of dB, so a balance holds at
+  any volume and they all reach silence together. A speaker whose own volume macOS can set (a
+  Bluetooth speaker) uses it for its slider: the balance is set in the speaker itself, at full digital
+  level, its own buttons move its slider, and all the way right is its normal maximum. For other
+  speakers (most monitors) the slider is a trim in dB, 48 dB of range, and software does it all.
+  Following the volume keys with a speaker's own volume too was tried and dropped: speakers don't
+  follow macOS's model of their volume scale closely (the JBL went silent a quarter of the way down).
+  Each speaker gets its own volume back when it stops playing.
+- **Starting volume:** a new Bluetooth or AirPlay speaker starts 6 dB lower, since one turned all the
+  way up is usually much louder than the Mac's own speakers. Surround evens them out properly.
+
+## Load test
+
+Measured on a MacBook Pro on Wi‑Fi 5 (5 GHz, 80 MHz channel, 390 Mbit/s link, a fair −72 dBm
+signal), with an iPad and an iPhone near the router:
+
+- **The Mac itself** is not the limit: 200 simulated devices played with no gaps, using about half of
+  one CPU core.
+- **Wi‑Fi** carried 32 devices' worth of uncompressed sound (45 Mbit/s) cleanly to the iPad and the
+  iPhone together. At 64 devices' worth (91 Mbit/s asked) it topped out at about 60 Mbit/s and sound
+  dropped out on both. It recovered within 15 seconds of removing the load. The iPad on its own,
+  later, carried 64 devices' worth with no queue at all: the device with the weakest link (here the
+  iPhone, near the floor) sets the limit for everyone.
+- The music stays on the home network: it doesn't use the internet connection, only Wi‑Fi airtime
+  (each extra device makes the Mac's Wi‑Fi send one more stream, which then crosses the air again
+  from the router). On an older router, a 2.4 GHz network or a weak signal, expect fewer devices;
+  the device limit and the live checks above hold new devices back before quality suffers.
+
+## Limits
+
+- With a long shared delay (a few hundred ms), video on the Mac can look out of step with its sound.
+- iPhones and iPads: a phone call, Siri or another app's sound pauses the page; it resumes on its own
+  when iOS allows, otherwise its button shows Resume.
+- Without the microphone, SoundMaxxing can only use the delay a device reports or a typical one.
+  Some Bluetooth speakers add a delay they don't report, and it changes each time they connect: Sync
+  with the microphone fixes that. Options > Fine-Tune Timing adjusts by hand; Reset Timing goes back
+  to automatic.
+- Timing is exact where the Mac (and its microphone) sits; every metre of extra distance to a speaker
+  adds about 3 ms.
+- The app isn't notarized. Building from source works as shown above.
+- macOS hides menu bar icons that don't fit (a MacBook's notch leaves little room), with no overflow
+  menu. SoundMaxxing's icon starts next to Control Center to stay visible. On macOS 26 and earlier,
+  `defaults -currentHost write -globalDomain NSStatusItemSpacing -int 8` and
+  `defaults -currentHost write -globalDomain NSStatusItemSelectionPadding -int 6`, then logging out and
+  in, fit more icons (`defaults -currentHost delete -globalDomain NSStatusItemSpacing` and
+  `... NSStatusItemSelectionPadding` undo it).
+
+## Testing without an iPhone
+
+A browser on the same Mac can stand in for an iPhone. These environment variables (see
+`Sources/SoundMaxxing/TestOptions.swift`) are for that and aren't needed in normal use:
+
+```sh
+SOUNDMAXXING_ALLOW_LOCAL_PAGE=1 SOUNDMAXXING_TAP_EXCLUDE=com.google.Chrome \
+  "build/SoundMaxxing.app/Contents/MacOS/SoundMaxxing"
+```
+
+Then open `http://<Mac's address>:8770/?autostart=1` in Chrome started with
+`--autoplay-policy=no-user-gesture-required`.
+
+## Progress
+
+Updated with every change.
+
+**Done**
+
+- Multi-Speaker: every speaker, iPhone and iPad on one shared timeline, with any app.
+- Timing: automatic from what devices report; Sync with or without the microphone (about a second,
+  asking first); Surround for equal loudness.
+- Sound: windowed-sinc conversion, exact copies on the capture's own clock, lossless streaming with
+  an automatic lighter fallback.
+- Network: priority marking (DSCP AF41, confirmed on the Mac's packets), a per-network device limit
+  with a silent Wi‑Fi test, pausing a device that keeps breaking up.
+- Volume: the volume keys scale every speaker by the same dB; a Bluetooth speaker's slider is its own
+  volume; 48 dB sliders.
+- No sound slips out of the Mac undelayed while the capture restarts.
+- A Bluetooth speaker's measured timing survives restarting SoundMaxxing.
+- The menu bar icon starts next to Control Center's, so it's the last to be hidden when the menu bar
+  is full (macOS hides what doesn't fit, leftmost first; a MacBook's notch leaves little room).
+  ⌘-drag moves it anywhere, and macOS remembers.
+- Renamed from Speaker Sync to SoundMaxxing, with its own icon; settings and paired iPhones and iPads
+  carry over.
+- Pictures for this page come from the app itself (`SOUNDMAXXING_DEMO`, with example devices).
+- Lip sync for video on the developer's Mac. A local audio driver (kept out of this repository) adds
+  an output while Multi-Speaker plays; the Mac plays to it, and it tells apps the
+  shared delay plus 23.3 ms (measured: the time an app's sound takes to reach the capture), so video
+  players hold the picture back to match. Checked with the machinery Safari's video player uses: the
+  sound arrives 1 ms after its picture. Chrome sees the delay too. It adds no CPU load, and the
+  volume stays where it was when it switches. `LipSync.swift` does nothing on a Mac without the
+  driver.
+
+**Next**
+
+- Next driver update: name the lip-sync output SoundMaxxing, and match the Mac's volume curve (its
+  on-screen volume reads 75% where the Mac's speakers read 56%, at the same loudness).
+- Restarting macOS's sound service gives a Bluetooth speaker a new device number, so its measured
+  timing is dropped: keep it while the Bluetooth link stays up.
+- The first microphone Sync found the iPad's own delay report 17.6 ms short. If iPads are steadily
+  short by about that much, correct it automatically.
+- Check that the router honours the priority mark (a test with the iPad in a far room).
+- Test with an iPhone again.
+- A download that opens without building (needs Apple's Developer ID and notarization).
+
+## License
+
+MIT. See [LICENSE](LICENSE).

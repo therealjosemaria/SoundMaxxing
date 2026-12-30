@@ -1,0 +1,843 @@
+import AppKit
+import CoreAudio
+import CoreImage
+import ServiceManagement
+import SwiftUI
+import WidgetKit
+
+// The menu bar app: a panel in the style of Control Center, opened from the speaker icon. Icons and
+// names do the talking; words appear only where a choice needs them.
+
+struct SoundMaxxingApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @ObservedObject private var model = AppModel.shared
+
+    var body: some Scene {
+        MenuBarExtra {
+            PanelView(model: model)
+        } label: {
+            Image(systemName: model.listening ? "mic.fill" : model.active ? "hifispeaker.2.fill" : "hifispeaker.2")
+        }
+        .menuBarExtraStyle(.window)
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var terminationSignal: DispatchSourceSignal?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // A plain "kill" (an update, logging out) quits properly too, handing the Mac's output back.
+        signal(SIGTERM, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        source.setEventHandler { NSApp.terminate(nil) }
+        source.resume()
+        terminationSignal = source
+        if let scene = TestOptions.demo { return AppModel.shared.startDemo(scene) }
+        AppModel.shared.start()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        guard TestOptions.demo == nil else { return }
+        MultiSpeaker.shared.prepareForQuit()
+    }
+}
+
+// MARK: - Model
+
+final class AppModel: ObservableObject {
+    static let shared = AppModel()
+    static let controlKind = "io.github.therealjosemaria.SoundMaxxing.multi-speaker-toggle"
+
+    enum State { case playing, idle, paused, unavailable }
+
+    struct DeviceRow: Identifiable {
+        let id: String
+        let name: String
+        let symbol: String
+        let ticked: Bool
+        let available: Bool
+        let isPage: Bool
+        /// iOS paused its sound (a call, Siri): shown in orange.
+        let interrupted: Bool
+        let paired: PairedSpeaker?
+    }
+
+    enum Action { case sync, surround }
+    enum Outcome { case done, partly(String) }
+
+    @Published private(set) var active = false
+    @Published private(set) var speakers: [DeviceRow] = []
+    @Published private(set) var pages: [DeviceRow] = []
+    @Published private(set) var levels: [String: Double] = [:]
+    @Published private(set) var masterVolume: Double?
+    @Published private(set) var problem: String?
+    @Published private(set) var openAtLogin = false
+    @Published private(set) var askBeforeMicrophone = Settings.askBeforeMicrophone
+    /// How many iPhones and iPads can play at once on this network.
+    @Published private(set) var pageLimit = WiFiGuard.startingLimit
+    @Published private(set) var connecting: String?
+    /// The microphone is on.
+    @Published private(set) var listening = false
+    /// Sync or Surround is running.
+    @Published private(set) var working: Action?
+    /// How the last Sync or Surround went, shown on its button for a moment.
+    @Published private(set) var outcome: (action: Action, result: Outcome)?
+    /// A message shown at the top of the panel (never a blocking pop-up). Only for problems.
+    @Published private(set) var banner: (title: String, message: String)?
+    private var bannerTimer: Timer?
+    private var outcomeTimer: Timer?
+
+    let engine = MultiSpeaker.shared
+    private var timer: Timer?
+    private var maintenanceQueued = false
+    private var lastActive: Bool?
+    private var volumeObservation: Audio.VolumeObservation?
+    private var observedVolumeDevice = AudioObjectID(kAudioObjectUnknown)
+
+    func start() {
+        engine.startServing()
+        engine.onPagesChanged = { [weak self] in self?.refresh() }
+        engine.onStateChanged = { [weak self] in self?.refresh() }
+        engine.onPairingRequest = { [weak self] id, name in self?.askToPair(id, name) }
+        engine.onListeningChanged = { [weak self] in self?.listening = self?.engine.isListening ?? false }
+        engine.onDeviceStarted = { [weak self] id in self?.deviceStarted(id) }
+        engine.panelOpener = { done in
+            Self.clickMenuBarIcon()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                let panel = NSApp.windows.first { window in
+                    window.isVisible && !String(describing: type(of: window)).contains("StatusBar") && window.frame.width >= 300
+                }
+                guard let panel else { return done(["ok": false]) }
+                done(["ok": true, "window": panel.windowNumber, "x": panel.frame.minX, "y": panel.frame.minY,
+                      "width": panel.frame.width, "height": panel.frame.height])
+            }
+        }
+        engine.onProblem = { [weak self] message in self?.notify("SoundMaxxing", message) }
+        Audio.observe([kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultOutputDevice]) { [weak self] in
+            self?.followVolumeDevice()
+            self?.queueMaintenance()
+        }
+        followVolumeDevice()
+        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.maintain() }
+        maintain()
+        // Ask for Bluetooth access now rather than the first time the panel opens.
+        DispatchQueue.global(qos: .utility).async { _ = Bluetooth.disconnectedSpeakers() }
+    }
+
+    /// The panel with example devices, for the README's pictures (SOUNDMAXXING_DEMO). Nothing is connected
+    /// and no sound device is touched. Opens the panel and prints its window number (and the
+    /// microphone question's, for that scene) for `screencapture -l`.
+    func startDemo(_ scene: String) {
+        if scene.hasSuffix("-light") { NSApp.appearance = NSAppearance(named: .aqua) }
+        func row(_ id: String, _ name: String, _ symbol: String, page: Bool = false) -> DeviceRow {
+            DeviceRow(id: id, name: name, symbol: symbol, ticked: true, available: true, isPage: page, interrupted: false, paired: nil)
+        }
+        active = true
+        masterVolume = 0.56
+        speakers = [row("demo.mac", "MacBook Pro Speakers", "laptopcomputer"), row("demo.jbl", "JBL Flip 6", "hifispeaker"),
+                    row("demo.display", "Studio Display", "display")]
+        pages = [row("demo.ipad", "iPad 1", "ipad", page: true), row("demo.iphone", "iPhone 1", "iphone", page: true)]
+        levels = ["demo.mac": 0.86, "demo.jbl": 0.64, "demo.display": 0.74, "demo.ipad": 0.9, "demo.iphone": 0.95]
+        pageLimit = 24
+        if scene.hasPrefix("syncing") {
+            working = .sync
+            listening = true
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+            Self.clickMenuBarIcon()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                if scene.hasPrefix("microphone") {
+                    FloatingAlert.show(title: "Use the microphone for a moment?", message: "",
+                                       buttons: ["Allow Once", "Always Allow", "Don't Allow"],
+                                       icon: NSImage(systemSymbolName: "mic.fill", accessibilityDescription: nil)) { _ in }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    // Onto the sharpest screen, top right, for 2x pictures.
+                    let retina = NSScreen.screens.max { $0.backingScaleFactor < $1.backingScaleFactor }
+                    var x = (retina?.visibleFrame.maxX ?? 0) - 24
+                    for window in NSApp.windows where window.isVisible && !String(describing: type(of: window)).contains("StatusBar") {
+                        guard let retina else { continue }
+                        x -= window.frame.width + 24
+                        window.setFrameTopLeftPoint(NSPoint(x: x, y: retina.visibleFrame.maxY - 24))
+                    }
+                    for window in NSApp.windows where window.isVisible && !String(describing: type(of: window)).contains("StatusBar") {
+                        print("window \(window.windowNumber) \(Int(window.frame.width))x\(Int(window.frame.height)) \(window.title)")
+                    }
+                    fflush(stdout)
+                }
+            }
+        }
+    }
+
+    /// The panel's volume slider moves the moment the volume keys do, and every speaker follows at once.
+    private func followVolumeDevice() {
+        let device = Audio.defaultOutput
+        guard device != observedVolumeDevice else { return }
+        observedVolumeDevice = device
+        volumeObservation = Audio.VolumeObservation(device: device) { [weak self] in
+            guard let self else { return }
+            self.masterVolume = Audio.volume(of: Audio.defaultOutput).map(Double.init)
+            self.engine.applyGainsNow()
+        }
+        masterVolume = Audio.volume(of: device).map(Double.init)
+    }
+
+    private func queueMaintenance() {
+        guard !maintenanceQueued else { return }
+        maintenanceQueued = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            self?.maintenanceQueued = false
+            self?.maintain()
+        }
+    }
+
+    private func maintain() {
+        engine.maintain()
+        refresh()
+    }
+
+    func refresh() {
+        guard TestOptions.demo == nil else { return }  // the demo shows its example devices only
+        let ticked = Set(Settings.selected)
+        let devices = Audio.outputDevices()
+        var rows = devices.map { device in
+            DeviceRow(id: device.uid, name: device.name, symbol: Self.symbol(for: device), ticked: ticked.contains(device.uid),
+                      available: true, isPage: false, interrupted: false, paired: nil)
+        }
+        let connected = Set(devices.map(\.uid))
+        for paired in Bluetooth.disconnectedSpeakers() where !connected.contains(paired.outputUID) {
+            rows.append(DeviceRow(id: paired.outputUID, name: paired.name, symbol: "hifispeaker", ticked: ticked.contains(paired.outputUID),
+                                  available: false, isPage: false, interrupted: false, paired: paired))
+        }
+        speakers = rows
+
+        let open = StreamServer.shared.speakers
+        let tickedPages = Set(Settings.tickedPages)
+        // A device that wants to play but has to wait for room on the Wi‑Fi, or is paused because its Wi‑Fi
+        // can't keep up, shows ticked with an orange icon, like one paused by iOS.
+        var pageRows = open.map { page in
+            let waiting = engine.isWaitingForRoom(page.id) || engine.wifi.isPaused(page.id)
+            return DeviceRow(id: page.id, name: page.name, symbol: Self.pageSymbol(page.kind), ticked: tickedPages.contains(page.id) || waiting,
+                             available: true, isPage: true, interrupted: page.stats["soundRunning"] == 0 || waiting, paired: nil)
+        }
+        for id in Settings.tickedPages where !open.contains(where: { $0.id == id }) {
+            let name = engine.pageName(id)
+            pageRows.append(DeviceRow(id: id, name: name, symbol: Self.pageSymbol(name), ticked: true, available: false,
+                                      isPage: true, interrupted: false, paired: nil))
+        }
+        pages = pageRows
+        levels = Dictionary(uniqueKeysWithValues: (rows + pageRows).map { ($0.id, engine.level(of: $0.id)) })
+        masterVolume = Audio.volume(of: Audio.defaultOutput).map(Double.init)
+        active = engine.isActive
+        listening = engine.isListening
+        pageLimit = engine.pageLimit
+        problem = engine.problem ?? StreamServer.shared.startError
+        openAtLogin = SMAppService.mainApp.status == .enabled
+        if active != lastActive {
+            lastActive = active
+            if #available(macOS 26.0, *) { ControlCenter.shared.reloadControls(ofKind: Self.controlKind) }
+        }
+    }
+
+    // MARK: Actions
+
+    func setActive(_ on: Bool) {
+        if on {
+            if let error = engine.activate() { notify("Can't turn on Multi-Speaker", error) }
+        } else {
+            engine.deactivate()
+        }
+        refresh()
+    }
+
+    func toggle(_ row: DeviceRow) {
+        if row.isPage {
+            _ = engine.setPageTicked(row.id, !row.ticked)
+            if !row.ticked, !engine.isActive, let error = engine.activate() { notify("Can't turn on Multi-Speaker", error) }
+            return refresh()
+        }
+        if let paired = row.paired, !row.ticked {
+            connecting = row.id
+            DispatchQueue.global(qos: .userInitiated).async {
+                let uid = Bluetooth.connect(paired)
+                DispatchQueue.main.async {
+                    self.connecting = nil
+                    if let uid {
+                        _ = self.engine.setSelected(uid, true)
+                    } else {
+                        self.notify("Couldn't connect \(paired.name)", "Make sure it's on and not connected to another device, like your phone.")
+                    }
+                    self.refresh()
+                }
+            }
+            return
+        }
+        _ = engine.setSelected(row.id, !row.ticked)
+        refresh()
+    }
+
+    func rename(_ id: String, _ name: String) {
+        engine.renamePage(id, to: name)
+        refresh()
+    }
+
+    func setLevel(_ id: String, _ value: Double) {
+        engine.setLevel(id, value)
+        levels[id] = value
+    }
+
+    /// Same as the volume keys: changes every speaker together, keeping their balance.
+    func setMasterVolume(_ value: Double) {
+        Audio.setVolume(of: Audio.defaultOutput, to: Float(value))
+        masterVolume = value
+    }
+
+    func setOpenAtLogin(_ on: Bool) {
+        do {
+            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+        } catch {
+            notify("Couldn't change Open at Login", error.localizedDescription)
+        }
+        refresh()
+    }
+
+    func setAskBeforeMicrophone(_ on: Bool) {
+        Settings.askBeforeMicrophone = on
+        askBeforeMicrophone = on
+    }
+
+    func shift(_ id: String, by amount: Double) { engine.shift(id, byMs: amount) }
+    func resetTiming() { engine.resetTiming() }
+
+    /// Sync: with the microphone (when allowed) every device is measured and lined up in about a second;
+    /// without it, every device is re-timed from what it reports.
+    func syncNow() {
+        guard working == nil else { return }
+        withMicrophone { allowed in
+            if allowed {
+                self.run(.sync) { try self.engine.listenSync() }
+            } else {
+                self.run(.sync) { try onMain { try self.engine.syncAll() } }
+            }
+        }
+    }
+
+    /// Surround: every speaker equally loud, measured with the microphone.
+    func surroundNow() {
+        guard working == nil else { return }
+        withMicrophone { allowed in
+            guard allowed else { return }
+            self.run(.surround) { try self.engine.surroundBalance() }
+        }
+    }
+
+    /// A device just started playing: line it up with the microphone if it needs it (a Bluetooth speaker,
+    /// or a display that doesn't state its delay) and the microphone is always allowed. Otherwise its
+    /// reported delay is used right away.
+    private func deviceStarted(_ id: String) {
+        guard !Settings.askBeforeMicrophone, Microphone.isAuthorized, engine.needsListening(id) else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            guard self.working == nil, self.engine.isActive, !self.engine.isListening else { return }
+            self.run(.sync) { try self.engine.listenSync(ids: [id]) }
+        }
+    }
+
+    /// Runs a sync or Surround off the main thread and shows how it went on its button.
+    private func run(_ action: Action, _ body: @escaping () throws -> [String]) {
+        working = action
+        outcome = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try body() }
+            DispatchQueue.main.async {
+                self.working = nil
+                switch result {
+                case .success(let lines):
+                    let unheard = lines.filter { $0.hasSuffix("couldn't hear it") }
+                    self.outcome = (action, unheard.isEmpty ? .done : .partly(lines.joined(separator: "\n")))
+                case .failure(let error):
+                    self.outcome = (action, .partly(error.localizedDescription))
+                }
+                self.refresh()
+                self.outcomeTimer?.invalidate()
+                self.outcomeTimer = Timer.scheduledTimer(withTimeInterval: 4, repeats: false) { [weak self] _ in self?.outcome = nil }
+            }
+        }
+    }
+
+    /// Asks before using the microphone, unless Always Allow was chosen. macOS also asks, once.
+    private func withMicrophone(_ completion: @escaping (Bool) -> Void) {
+        guard Microphone.uid() != nil else { return completion(false) }
+        guard Settings.askBeforeMicrophone else { return Microphone.requestAccess(completion) }
+        FloatingAlert.show(title: "Use the microphone for a moment?", message: "",
+                           buttons: ["Allow Once", "Always Allow", "Don't Allow"],
+                           icon: NSImage(systemSymbolName: "mic.fill", accessibilityDescription: nil)) { choice in
+            switch choice {
+            case 0: Microphone.requestAccess(completion)
+            case 1:
+                self.setAskBeforeMicrophone(false)
+                Microphone.requestAccess(completion)
+            default: completion(false)
+            }
+        }
+    }
+
+    func addPage() {
+        let url = StreamServer.pageURL
+        var accessory: NSView?
+        if let code = Self.qrCode(for: url) {
+            let view = NSImageView(frame: NSRect(x: 0, y: 0, width: 220, height: 220))
+            view.image = code
+            accessory = view
+        }
+        FloatingAlert.show(title: "Scan with your iPhone or iPad", message: url, buttons: ["Done", "Copy Link"], accessory: accessory) { choice in
+            guard choice == 1 else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(url, forType: .string)
+        }
+    }
+
+    func forgetPages() {
+        FloatingAlert.show(title: "Forget all iPhones and iPads?", message: "", buttons: ["Forget", "Cancel"]) { choice in
+            if choice == 0 { self.engine.forgetPages() }
+            self.refresh()
+        }
+    }
+
+    func showProblem() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy") { NSWorkspace.shared.open(url) }
+    }
+
+    /// Like a Bluetooth pairing request: a new iPhone or iPad asks to play the Mac's sound.
+    private func askToPair(_ id: String, _ name: String) {
+        FloatingAlert.show(title: "“\(name)” wants to play", message: "", buttons: ["Allow", "Don't Allow"],
+                           icon: NSImage(systemSymbolName: Self.pageSymbol(name), accessibilityDescription: nil)) { choice in
+            if let problem = self.engine.answerPairing(id, allow: choice == 0) { self.notify("\(name) can't play yet", problem) }
+            self.refresh()
+        }
+    }
+
+    func quit() { NSApp.terminate(nil) }
+
+    /// Clicks the menu bar icon, which opens (or closes) the panel.
+    private static func clickMenuBarIcon() {
+        func button(in view: NSView?) -> NSStatusBarButton? {
+            guard let view else { return nil }
+            if let button = view as? NSStatusBarButton { return button }
+            return view.subviews.lazy.compactMap { button(in: $0) }.first
+        }
+        // The icon on the sharpest screen (the Mac's own, usually), so the panel opens there.
+        let icons = NSApp.windows.filter { String(describing: type(of: $0)).contains("StatusBar") }
+            .sorted { ($0.screen?.backingScaleFactor ?? 1) > ($1.screen?.backingScaleFactor ?? 1) }
+        for window in icons {
+            if let found = button(in: window.contentView) { return found.performClick(nil) }
+        }
+    }
+
+    // MARK: Helpers
+
+    /// Shows a problem at the top of the panel for a while. Never blocks.
+    func notify(_ title: String, _ message: String) {
+        banner = (title, message)
+        bannerTimer?.invalidate()
+        bannerTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: false) { [weak self] _ in self?.banner = nil }
+    }
+
+    func dismissBanner() { banner = nil }
+
+    private static func qrCode(for text: String) -> NSImage? {
+        guard let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
+        filter.setValue(Data(text.utf8), forKey: "inputMessage")
+        filter.setValue("M", forKey: "inputCorrectionLevel")
+        guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 8, y: 8)) else { return nil }
+        let representation = NSCIImageRep(ciImage: output)
+        let image = NSImage(size: representation.size)
+        image.addRepresentation(representation)
+        return image
+    }
+
+    /// From a kind ("iPad") or a name ("iPad 2").
+    private static func pageSymbol(_ kindOrName: String) -> String {
+        if kindOrName.localizedCaseInsensitiveContains("ipad") { return "ipad" }
+        if kindOrName.localizedCaseInsensitiveContains("iphone") || kindOrName.localizedCaseInsensitiveContains("android") { return "iphone" }
+        return "macbook.and.iphone"
+    }
+
+    private static func symbol(for device: OutputDevice) -> String {
+        switch device.transport {
+        case kAudioDeviceTransportTypeBuiltIn: return "laptopcomputer"
+        case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE:
+            return device.name.localizedCaseInsensitiveContains("airpods") ? "airpodspro" : "hifispeaker"
+        case kAudioDeviceTransportTypeHDMI, kAudioDeviceTransportTypeDisplayPort: return "display"
+        case kAudioDeviceTransportTypeAirPlay: return "airplayaudio"
+        default: return "speaker.wave.2"
+        }
+    }
+}
+
+// MARK: - Panel
+
+struct PanelView: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Multi-Speaker").font(.system(size: 13, weight: .semibold))
+                Spacer()
+                Toggle("", isOn: Binding(get: { model.active }, set: { model.setActive($0) }))
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .accessibilityLabel("Multi-Speaker")
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 12)
+            .padding(.bottom, 8)
+
+            if let volume = model.masterVolume {
+                VolumeSlider(value: Binding(get: { volume }, set: { model.setMasterVolume($0) }), large: true)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 10)
+                    .help("All speakers")
+            }
+
+            if let banner = model.banner {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(banner.title).font(.system(size: 11, weight: .semibold))
+                        Text(banner.message).font(.system(size: 11)).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 4)
+                    Button(action: model.dismissBanner) { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Dismiss")
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.12)))
+                .padding(.horizontal, 10)
+                .padding(.bottom, 8)
+            }
+
+            if let problem = model.problem {
+                Button(action: model.showProblem) {
+                    Label(problem, systemImage: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.orange)
+                        .lineLimit(3)
+                        .multilineTextAlignment(.leading)
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 8)
+            }
+
+            Divider().padding(.horizontal, 14).padding(.bottom, 4)
+            ForEach(model.speakers) { row in deviceRow(row) }
+            ForEach(model.pages) { row in deviceRow(row) }
+            AddRow(action: model.addPage, limit: model.pageLimit)
+
+            Divider().padding(.horizontal, 14).padding(.vertical, 6)
+            HStack(spacing: 8) {
+                ActionButton(symbol: "arrow.triangle.2.circlepath", title: "Sync", action: .sync, model: model, run: model.syncNow)
+                ActionButton(symbol: "hifispeaker.2", title: "Surround", action: .surround, model: model, run: model.surroundNow)
+            }
+            .disabled(!model.active)
+            .padding(.horizontal, 14)
+
+            Divider().padding(.horizontal, 14).padding(.vertical, 6)
+            HStack {
+                Menu {
+                    Menu("Fine-Tune Timing") {
+                        ForEach((model.speakers + model.pages).filter { $0.ticked && $0.available }) { row in
+                            Menu(row.name) {
+                                Button("Play 10 ms Later") { model.shift(row.id, by: 10) }
+                                Button("Play 1 ms Later") { model.shift(row.id, by: 1) }
+                                Button("Play 1 ms Earlier") { model.shift(row.id, by: -1) }
+                                Button("Play 10 ms Earlier") { model.shift(row.id, by: -10) }
+                            }
+                        }
+                        Divider()
+                        Button("Reset Timing", action: model.resetTiming)
+                    }
+                    Toggle("Ask Before Using the Microphone", isOn: Binding(get: { model.askBeforeMicrophone }, set: { model.setAskBeforeMicrophone($0) }))
+                    Toggle("Open at Login", isOn: Binding(get: { model.openAtLogin }, set: { model.setOpenAtLogin($0) }))
+                    if !Settings.allowedPages.isEmpty { Button("Forget iPhones and iPads…", action: model.forgetPages) }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Options")
+                Spacer()
+                Button(action: model.quit) { Image(systemName: "power") }
+                    .buttonStyle(.borderless)
+                    .keyboardShortcut("q")
+                    .help("Quit")
+            }
+            .font(.system(size: 13))
+            .padding(.horizontal, 14)
+            .padding(.bottom, 10)
+        }
+        .frame(width: 320)
+        .onAppear { model.refresh() }
+    }
+
+    private func deviceRow(_ row: AppModel.DeviceRow) -> some View {
+        let busy = model.connecting == row.id
+        return DeviceRowView(symbol: row.symbol, name: row.name, ticked: row.ticked, available: row.available,
+                             lit: model.active && row.ticked && row.available, interrupted: row.interrupted, busy: busy,
+                             action: { model.toggle(row) }, rename: row.isPage ? { model.rename(row.id, $0) } : nil) {
+            if row.ticked && row.available {
+                VolumeSlider(value: Binding(get: { model.levels[row.id] ?? 1 }, set: { model.setLevel(row.id, $0) }), large: false)
+            }
+        }
+    }
+}
+
+/// Sync or Surround: an icon and one word. While it listens, the icon becomes an orange microphone.
+private struct ActionButton: View {
+    let symbol: String
+    let title: String
+    let action: AppModel.Action
+    @ObservedObject var model: AppModel
+    let run: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        let working = model.working == action
+        let outcome = model.outcome?.action == action ? model.outcome?.result : nil
+        Button(action: run) {
+            HStack(spacing: 6) {
+                ZStack {
+                    if working && model.listening {
+                        PulsingMic()
+                    } else if working {
+                        ProgressView().controlSize(.small)
+                    } else if case .done = outcome {
+                        Image(systemName: "checkmark").foregroundStyle(Color.accentColor)
+                    } else if case .partly = outcome {
+                        Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
+                    } else {
+                        Image(systemName: symbol)
+                    }
+                }
+                .font(.system(size: 12, weight: .medium))
+                .frame(width: 18)
+                Text(title).font(.system(size: 12, weight: .medium))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(hovering ? 0.12 : 0.07)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(model.working != nil)
+        .onHover { hovering = $0 }
+        .help(outcomeHelp(outcome) ?? title)
+    }
+
+    private func outcomeHelp(_ outcome: AppModel.Outcome?) -> String? {
+        if case .partly(let detail) = outcome { return detail }
+        return nil
+    }
+}
+
+/// The microphone is on: an orange microphone that gently pulses.
+private struct PulsingMic: View {
+    @State private var dim = false
+    var body: some View {
+        Image(systemName: "mic.fill")
+            .foregroundStyle(.orange)
+            .opacity(dim ? 0.35 : 1)
+            .onAppear { withAnimation(.easeInOut(duration: 0.7).repeatForever()) { dim = true } }
+    }
+}
+
+/// A device: a round icon that lights up while it plays, its name, a checkmark when ticked, and (when
+/// ticked) its volume slider. Click the row to tick or untick it. iPhones and iPads have a small pencil
+/// next to their name to rename them.
+private struct DeviceRowView<Extra: View>: View {
+    let symbol: String
+    let name: String
+    let ticked: Bool
+    let available: Bool
+    let lit: Bool
+    let interrupted: Bool
+    let busy: Bool
+    let action: () -> Void
+    let rename: ((String) -> Void)?
+    @ViewBuilder let extra: () -> Extra
+    @State private var hovering = false
+    @State private var editing = false
+    @State private var draft = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Button(action: action) {
+                    ZStack {
+                        Circle().fill(interrupted && ticked ? Color.orange : lit ? Color.accentColor : Color.primary.opacity(0.1))
+                        Image(systemName: symbol)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(lit || (interrupted && ticked) ? Color.white : Color.primary)
+                    }
+                    .frame(width: 26, height: 26)
+                }
+                .buttonStyle(.plain)
+                if editing {
+                    TextField("", text: $draft)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 13))
+                        .focused($focused)
+                        .onSubmit(finishEditing)
+                        .onExitCommand { editing = false }
+                        .onAppear { focused = true }
+                } else {
+                    Button(action: action) {
+                        HStack(spacing: 6) {
+                            Text(name).font(.system(size: 13)).lineLimit(1)
+                            Spacer(minLength: 8)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    if let rename, hovering {
+                        Button {
+                            draft = name
+                            editing = true
+                            _ = rename
+                        } label: {
+                            Image(systemName: "pencil").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Rename")
+                    }
+                }
+                if busy {
+                    ProgressView().controlSize(.small)
+                } else if ticked {
+                    Button(action: action) {
+                        Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.accentColor)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .opacity(available ? 1 : 0.45)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(name), \(ticked ? "on" : "off")")
+            extra().padding(.leading, 36)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 7).fill(hovering ? Color.primary.opacity(0.07) : .clear))
+        .padding(.horizontal, 6)
+        .onHover { hovering = $0 }
+    }
+
+    private func finishEditing() {
+        editing = false
+        rename?(draft)
+    }
+}
+
+/// Adds an iPhone or iPad: a plus in the same place as the devices' icons. The question mark on the
+/// right shows how many can play at once on this network.
+private struct AddRow: View {
+    let action: () -> Void
+    let limit: Int
+    @State private var hovering = false
+    @State private var showingLimit = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button(action: action) {
+                HStack(spacing: 10) {
+                    ZStack {
+                        Circle().strokeBorder(Color.primary.opacity(0.25), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                        Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                    }
+                    .frame(width: 26, height: 26)
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Add iPhone or iPad")
+            .accessibilityLabel("Add iPhone or iPad")
+            Button { showingLimit.toggle() } label: {
+                Image(systemName: "questionmark.circle").font(.system(size: 13)).foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("How many devices can play")
+            .popover(isPresented: $showingLimit, arrowEdge: .trailing) {
+                Text("Up to \(limit) devices on this network")
+                    .font(.system(size: 12))
+                    .padding(12)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 7).fill(hovering ? Color.primary.opacity(0.07) : .clear))
+        .padding(.horizontal, 6)
+        .onHover { hovering = $0 }
+    }
+}
+
+private struct VolumeSlider: View {
+    @Binding var value: Double
+    let large: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "speaker.fill").font(.system(size: large ? 11 : 9)).foregroundStyle(.secondary)
+            Slider(value: $value, in: 0...1).controlSize(large ? .small : .mini)
+            Image(systemName: "speaker.wave.3.fill").font(.system(size: large ? 11 : 9)).foregroundStyle(.secondary)
+        }
+        .accessibilityLabel(large ? "Volume, all speakers" : "Volume")
+    }
+}
+
+/// An alert that doesn't block the app (a blocking one hidden behind other windows froze the panel).
+final class FloatingAlert: NSObject {
+    private static var open: [FloatingAlert] = []
+    private let alert = NSAlert()
+    private let handler: (Int) -> Void
+
+    private init(_ title: String, _ message: String, _ buttons: [String], _ icon: NSImage?, _ accessory: NSView?,
+                 _ handler: @escaping (Int) -> Void) {
+        self.handler = handler
+        super.init()
+        alert.messageText = title
+        alert.informativeText = message
+        if let icon { alert.icon = icon }
+        alert.accessoryView = accessory
+        for (index, title) in buttons.enumerated() {
+            let button = alert.addButton(withTitle: title)
+            button.tag = index
+            button.target = self
+            button.action = #selector(pressed(_:))
+        }
+        alert.layout()
+    }
+
+    static func show(title: String, message: String, buttons: [String], icon: NSImage? = nil, accessory: NSView? = nil,
+                     handler: @escaping (Int) -> Void) {
+        let floating = FloatingAlert(title, message, buttons, icon, accessory, handler)
+        open.append(floating)
+        let window = floating.alert.window
+        window.level = .floating
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        window.center()
+        if #available(macOS 14.0, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func pressed(_ sender: NSButton) {
+        alert.window.orderOut(nil)
+        Self.open.removeAll { $0 === self }
+        handler(sender.tag)
+    }
+}

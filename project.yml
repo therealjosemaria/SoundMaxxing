@@ -1,0 +1,32 @@
+# XcodeGen spec for the optional Control Center switch (macOS 26+). build.sh uses it when full Xcode
+# and an "Apple Development" signing identity are available; otherwise the app is built without it.
+name: SoundMaxxingControl
+options:
+  deploymentTarget:
+    macOS: "26.0"
+targets:
+  SoundMaxxingControl:
+    type: app-extension
+    platform: macOS
+    sources: [Control]
+    info:
+      path: build/xcode/Control-Info.plist
+      properties:
+        CFBundleDisplayName: SoundMaxxing
+        CFBundleShortVersionString: "1.0.0"
+        CFBundleVersion: "1"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: build/xcode/Control.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: io.github.therealjosemaria.SoundMaxxing.Control
+      PRODUCT_NAME: SoundMaxxingControl
+      SWIFT_VERSION: "5.0"
+      CODE_SIGN_STYLE: Manual
+      CODE_SIGN_IDENTITY: Apple Development
+      SKIP_INSTALL: true
+      ENABLE_HARDENED_RUNTIME: true

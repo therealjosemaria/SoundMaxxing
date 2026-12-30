@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>SoundMaxxing</string>
+	<key>CFBundleExecutable</key>
+	<string>SoundMaxxing</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.therealjosemaria.SoundMaxxing</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>SoundMaxxing</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>13.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>SoundMaxxing sends your Mac's sound to the iPhones and iPads you tick.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>SoundMaxxing lists your paired Bluetooth speakers and connects them when you tick them.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>SoundMaxxing listens for about a second to line up your speakers, then turns the microphone off. Nothing is recorded or saved.</string>
+</dict>
+</plist>

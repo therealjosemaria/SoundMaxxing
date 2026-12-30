@@ -1,0 +1,553 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>SoundMaxxing</title>
+<style>
+  :root { font-family: -apple-system, system-ui, sans-serif; color-scheme: light dark; }
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.6rem;
+         -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+  #name { font-size: 1.05rem; font-weight: 600; opacity: .5; min-height: 1.3em; letter-spacing: .01em; }
+  #button { width: 9rem; height: 9rem; border-radius: 50%; border: 0; padding: 0; color: #fff; background: #0a84ff;
+            display: grid; place-items: center; transition: background-color .25s ease, transform .12s ease;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, .18); }
+  #button:active { transform: scale(.95); }
+  #button[data-look="stop"] { background: #ff3b30; }
+  #button[data-look="resume"] { background: #ff9f0a; }
+  #button[data-look="wait"], #button[data-look="no"] { background: #8e8e93; box-shadow: none; }
+  #button svg { width: 3.2rem; height: 3.2rem; }
+  #button[data-look="wait"] svg { animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+</style>
+</head>
+<body>
+<div id="name"></div>
+<button id="button" aria-label="Start"><svg id="icon" viewBox="0 0 24 24" aria-hidden="true"></svg></button>
+<script>
+"use strict";
+const SOCKET_PORT = __SOCKET_PORT__;
+const PAGE_VERSION = "__PAGE_VERSION__";
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const store = (() => { try { return window.localStorage; } catch (e) { return null; } })();
+
+// A random ID that stays with this browser, so the Mac remembers this device once it's allowed.
+// (crypto.randomUUID needs HTTPS; getRandomValues works on a plain local address.)
+function randomId() {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+// "speakersync.id": saved by versions from before the rename, so a device keeps its name and pairing.
+const deviceId = (store && (store.getItem("soundmaxxing.id") || store.getItem("speakersync.id"))) || randomId();
+if (store) store.setItem("soundmaxxing.id", deviceId);
+
+// What kind of device this is; the Mac names it ("iPad 1", "iPhone 2") and can rename it.
+function deviceKind() {
+  const ua = navigator.userAgent;
+  if (/iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return "iPad";
+  if (/iPhone/.test(ua)) return "iPhone";
+  if (/Android/.test(ua)) return "Android";
+  return "Browser";
+}
+
+let ctx = null, output = null, socket = null, started = false, refusedReason = null, keepAlive = null;
+let delayMs = 200, enabled = false, pageState = "new", freshStart = false, deviceName = "";
+
+// --- The Mac's clock --------------------------------------------------------------
+// offsetMs = Mac time - this device's performance.now(). From ping round trips: the quickest
+// trips have the least queueing, so their midpoint is the most accurate.
+const pings = [];
+let offsetMs = null;
+function ping() {
+  if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "ping", t0: performance.now() }));
+}
+function onPong(message) {
+  const t1 = performance.now(), rtt = t1 - message.t0;
+  if (!(rtt >= 0 && rtt < 2000)) return;
+  pings.push({ rtt, offset: message.mac - (message.t0 + t1) / 2, at: t1 });
+  while (pings.length && t1 - pings[0].at > 30000) pings.shift();
+  if (offsetMs !== null && pings.length < 3) return;  // after a resync, keep the old lock until there are a few
+  const best = pings.slice().sort((a, b) => a.rtt - b.rtt).slice(0, Math.max(3, Math.ceil(pings.length / 4)));
+  const offsets = best.map((p) => p.offset).sort((a, b) => a - b);
+  offsetMs = offsets[Math.floor(offsets.length / 2)];
+}
+const bestRtt = () => pings.reduce((m, p) => Math.min(m, p.rtt), Infinity);
+
+// --- This device's audio clock ----------------------------------------------------
+// ctxMinusPerfMs maps "at performance time" to "context time", for the moment the browser stamps its
+// output (Safari: when it hands the sound to the speaker; Chrome: when it's heard). What the browser says
+// comes after that (its output latency, much more with Bluetooth headphones) is reported to the Mac as
+// outputMs, and the Mac sends this device's sound that much earlier. Nothing listens: the device's own
+// report is all that's used.
+let ctxMinusPerfMs = null, outputMs = null, outputSamples = 0;
+function updateAudioClock() {
+  const base = (ctx.baseLatency || 0) * 1000;
+  let sample, covered;
+  if (ctx.getOutputTimestamp) {
+    const stamp = ctx.getOutputTimestamp();
+    if (!(stamp.performanceTime > 0)) return;  // not stamped yet, right after starting
+    sample = stamp.contextTime * 1000 - stamp.performanceTime;
+    covered = (ctx.currentTime - stamp.contextTime) * 1000;  // the part of the delay the stamp already includes
+  } else {
+    sample = (ctx.currentTime * 1000 - base) - performance.now();
+    covered = base;
+  }
+  ctxMinusPerfMs = ctxMinusPerfMs === null ? sample : ctxMinusPerfMs + 0.05 * (sample - ctxMinusPerfMs);
+  if (typeof ctx.outputLatency === "number" && ctx.state === "running") {
+    const missing = Math.min(1000, Math.max(0, base + ctx.outputLatency * 1000 - covered));
+    outputMs = outputMs === null ? missing : outputMs + 0.05 * (missing - outputMs);
+    outputSamples++;
+  }
+}
+const macToContextSeconds = (macMs) => (macMs - offsetMs + ctxMinusPerfMs) / 1000;
+
+// --- Sound from the Mac -----------------------------------------------------------
+// Each chunk is 1024 frames at this device's own sample rate (the Mac converts it, so the browser never
+// has to), stamped with the Mac time of its first frame and usually compressed without loss.
+class BitReader {
+  constructor(bytes) { this.bytes = bytes; this.pos = 0; }
+  bit() { const v = (this.bytes[this.pos >>> 3] >>> (7 - (this.pos & 7))) & 1; this.pos++; return v; }
+  read(n) { let v = 0; for (let i = 0; i < n; i++) v = (v << 1) | this.bit(); return v >>> 0; }
+  read32() { return ((this.read(16) << 16) | this.read(16)) | 0; }
+  align() { this.pos = (this.pos + 7) & ~7; }
+}
+function decodeChannel(reader, n) {
+  const order = reader.read(2);
+  const s = new Int32Array(n);
+  for (let i = 0; i < order; i++) s[i] = reader.read32();
+  let i = order;
+  while (i < n) {
+    const k = reader.read(5), end = Math.min(i + 256, n);
+    for (; i < end; i++) {
+      let q = 0;
+      while (reader.bit() === 0) q++;
+      const u = k ? (q * (1 << k)) + reader.read(k) : q;
+      const e = (u % 2) ? -((u + 1) / 2) : u / 2;
+      s[i] = order === 0 ? e : order === 1 ? e + s[i - 1] : e + 2 * s[i - 1] - s[i - 2];
+    }
+  }
+  reader.align();
+  return s;
+}
+function decodeChunk(buffer) {
+  const v = new DataView(buffer);
+  const format = v.getUint8(0), shift = v.getUint8(1) >> 4, frames = v.getUint16(2, true), rate = v.getUint32(4, true);
+  const macStart = v.getFloat64(8, true), seq = v.getUint32(16, true);
+  const left = new Float32Array(frames), right = new Float32Array(frames);
+  if (format === 1) {
+    const pcm = new Int16Array(buffer, 20, frames * 2);
+    for (let i = 0; i < frames; i++) { left[i] = pcm[2 * i] / 32768; right[i] = pcm[2 * i + 1] / 32768; }
+  } else if (format === 2) {
+    const reader = new BitReader(new Uint8Array(buffer, 20));
+    const mid = decodeChannel(reader, frames), side = decodeChannel(reader, frames);
+    const scale = (1 << shift) / 32768;  // shift: bits removed when its Wi-Fi couldn't keep up
+    for (let i = 0; i < frames; i++) {
+      const m = (mid[i] << 1) | (side[i] & 1);
+      left[i] = ((m + side[i]) >> 1) * scale;
+      right[i] = ((m - side[i]) >> 1) * scale;
+    }
+  } else {
+    return null;
+  }
+  return { macStart, rate, frames, seq, left, right };
+}
+
+// --- Playback ---------------------------------------------------------------------
+// The sound is played as one continuous stream: buffers at this device's own rate, each starting on the
+// exact frame where the previous one ended, so the browser never interpolates and there are no seams.
+// Clock drift is corrected by playing up to 0.2% faster or slower with a 32-tap windowed-sinc
+// interpolator (inaudible); a bigger error (a delay change, a gap) jumps straight to the right moment.
+const HALF = 16, TAPS = 32, PHASES = 256;
+const sincTable = (() => {
+  const bessel = (x) => { let sum = 1, term = 1; for (let k = 1; k < 30; k++) { term *= x / 2 / k; sum += term * term; } return sum; };
+  const beta = 8, i0 = bessel(beta), cutoff = 0.95, table = new Float32Array((PHASES + 1) * TAPS);
+  for (let row = 0; row <= PHASES; row++) {
+    const fraction = row / PHASES;
+    let sum = 0;
+    for (let t = 0; t < TAPS; t++) {
+      const d = fraction + (HALF - 1 - t);
+      const w = bessel(beta * Math.sqrt(Math.max(0, 1 - (d / HALF) ** 2))) / i0;
+      const s = d === 0 ? cutoff : Math.sin(Math.PI * cutoff * d) / (Math.PI * d);
+      table[row * TAPS + t] = s * w;
+      sum += s * w;
+    }
+    for (let t = 0; t < TAPS; t++) table[row * TAPS + t] /= sum;
+  }
+  return table;
+})();
+const SIZE = 1 << 17, MASK = SIZE - 1;
+const streamL = new Float32Array(SIZE), streamR = new Float32Array(SIZE);
+let streamEnd = 0, lastSeq = null, marks = [];  // marks: { index, frame }: stream index heard at context frame
+let readPos = null, nextFrame = null;
+let errorMs = 0, jumps = 0, lateChunks = 0, playing = false;
+const needs = [], lateTimes = [];
+function needMs() {
+  if (needs.length < 20) return null;
+  const sorted = needs.slice().sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length * 0.95)];
+}
+function resetPlayback() {
+  streamEnd = 0; lastSeq = null; marks = []; readPos = null; nextFrame = null; playing = false;
+}
+function idealFrame(pos) {
+  let mark = marks[0];
+  for (let i = marks.length - 1; i >= 0; i--) if (marks[i].index <= pos) { mark = marks[i]; break; }
+  return mark.frame + (pos - mark.index);
+}
+function interpolate(x, channel) {
+  const base = Math.floor(x), phase = (x - base) * PHASES, row = Math.min(phase | 0, PHASES - 1), blend = phase - row;
+  const c0 = row * TAPS, c1 = c0 + TAPS, first = base - HALF + 1;
+  let sum = 0;
+  for (let k = 0; k < TAPS; k++) sum += channel[(first + k) & MASK] * (sincTable[c0 + k] + blend * (sincTable[c1 + k] - sincTable[c0 + k]));
+  return sum;
+}
+function onAudio(buffer) {
+  if (!ctx || offsetMs === null || !enabled) return;
+  const chunk = decodeChunk(buffer);
+  if (!chunk || chunk.rate !== ctx.sampleRate) return;
+  updateAudioClock();
+  if (ctxMinusPerfMs === null) return;
+  const rate = ctx.sampleRate, when = macToContextSeconds(chunk.macStart + delayMs);
+  const spareMs = (when - ctx.currentTime) * 1000;
+  needs.push(delayMs - spareMs);
+  if (needs.length > 400) needs.shift();
+  // Into the stream (a missing chunk becomes silence, so the stream keeps time).
+  if (lastSeq !== null) {
+    const missing = ((chunk.seq - lastSeq - 1) >>> 0) * chunk.frames;
+    if (missing > SIZE / 2) resetPlayback();
+    else for (let i = 0; i < missing; i++) { streamL[(streamEnd + i) & MASK] = 0; streamR[(streamEnd + i) & MASK] = 0; }
+    if (lastSeq !== null) streamEnd += missing;
+  }
+  const at = streamEnd;
+  for (let i = 0; i < chunk.frames; i++) { streamL[(at + i) & MASK] = chunk.left[i]; streamR[(at + i) & MASK] = chunk.right[i]; }
+  streamEnd += chunk.frames;
+  lastSeq = chunk.seq;
+  marks.push({ index: at, frame: when * rate });
+  if (marks.length > 64) marks.shift();
+  schedule();
+}
+function schedule() {
+  const rate = ctx.sampleRate, now = ctx.currentTime * rate, available = streamEnd - HALF - 1;
+  let ratio = 1;
+  if (readPos !== null) {
+    const error = nextFrame - idealFrame(readPos);  // > 0: running late
+    errorMs = (error / rate) * 1000;
+    if (Math.abs(error) > 0.010 * rate || nextFrame < now + 0.003 * rate) {
+      if (nextFrame < now + 0.003 * rate) { lateChunks++; lateTimes.push(performance.now()); }
+      readPos = null;
+      jumps++;
+    } else if (Math.abs(error) > 0.25) {
+      ratio = 1 + Math.max(-0.002, Math.min(0.002, error / (rate * 0.5)));
+    }
+  }
+  if (readPos === null) {
+    // Start (or jump) at the newest chunk that can still be heard on time.
+    let mark = marks[marks.length - 1];
+    for (const m of marks) if (m.frame >= now + 0.005 * rate && m.index >= streamEnd - SIZE / 2) { mark = m; break; }
+    readPos = mark.index;
+    nextFrame = Math.round(mark.frame);
+    if (nextFrame < now + 0.005 * rate) {  // too late even so: skip ahead to what can still be heard
+      const skip = Math.ceil(now + 0.005 * rate - nextFrame);
+      readPos += skip;
+      nextFrame += skip;
+    }
+    errorMs = 0;
+  }
+  const count = Math.floor((available - readPos) / ratio);
+  if (count < 64) return;
+  const out = ctx.createBuffer(2, count, rate), l = out.getChannelData(0), r = out.getChannelData(1);
+  if (ratio === 1 && Number.isInteger(readPos)) {
+    for (let i = 0; i < count; i++) { l[i] = streamL[(readPos + i) & MASK]; r[i] = streamR[(readPos + i) & MASK]; }
+  } else {
+    for (let i = 0; i < count; i++) { const x = readPos + i * ratio; l[i] = interpolate(x, streamL); r[i] = interpolate(x, streamR); }
+  }
+  const source = ctx.createBufferSource();
+  source.buffer = out;
+  source.connect(output);
+  source.start(nextFrame / rate);
+  readPos += count * ratio;
+  nextFrame += count;
+  playing = true;
+}
+
+// Test sounds, only while the Mac listens with its microphone to time or balance this device: a quiet
+// click or a second of soft noise, played when sound captured at Mac time atMs would be.
+function playTestSound(kind, atMs, gain) {
+  if (!ctx || offsetMs === null || ctxMinusPerfMs === null || ctx.state !== "running") return;
+  updateAudioClock();
+  const when = macToContextSeconds(atMs);
+  if (when < ctx.currentTime + 0.02) return;
+  const rate = ctx.sampleRate;
+  let data;
+  if (kind === "chirp") {
+    const length = Math.floor(0.030 * rate), span = length / rate;
+    data = new Float32Array(length);
+    for (let n = 0; n < length; n++) {
+      const t = n / rate, phase = 2 * Math.PI * (800 * t + (8000 - 800) / (2 * span) * t * t);
+      data[n] = gain * Math.sin(phase) * 0.5 * (1 - Math.cos(2 * Math.PI * n / (length - 1)));
+    }
+  } else {
+    const count = Math.floor(0.6 * rate), fade = Math.floor(0.02 * rate);
+    data = new Float32Array(count);
+    let b0 = 0, b1 = 0, b2 = 0, sum = 0;
+    for (let i = 0; i < count; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.99765 * b0 + white * 0.0990460; b1 = 0.96300 * b1 + white * 0.2965164; b2 = 0.57000 * b2 + white * 1.0526913;
+      data[i] = b0 + b1 + b2 + white * 0.1848;
+      sum += data[i] * data[i];
+    }
+    const scale = Math.pow(10, -30 / 20) / Math.sqrt(sum / count) * gain;
+    for (let i = 0; i < count; i++) data[i] *= scale * Math.min(1, Math.min(i, count - 1 - i) / fade);
+  }
+  const buffer = ctx.createBuffer(1, data.length, rate);
+  buffer.copyToChannel(data, 0);
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  source.connect(ctx.destination);
+  source.start(when);
+}
+
+// The priority test, only when the Mac asks: download filler from it over ordinary connections, so it
+// competes with the music on the same Wi-Fi path. bulkBytes is reported in the stats.
+let bulkAbort = null, bulkBytes = 0;
+function startBulk(bytes, streams) {
+  stopBulk();
+  bulkAbort = new AbortController();
+  const signal = bulkAbort.signal;
+  for (let i = 0; i < Math.max(1, Math.min(4, streams || 1)); i++) {
+    fetch(`/bulk?bytes=${bytes}&n=${i}&t=${Date.now()}`, { cache: "no-store", signal }).then(async (response) => {
+      const reader = response.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        bulkBytes += value.byteLength;
+      }
+    }).catch(() => {});
+  }
+}
+function stopBulk() {
+  if (bulkAbort) bulkAbort.abort();
+  bulkAbort = null;
+}
+
+// --- Connection -------------------------------------------------------------------
+function send(message) {
+  if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+}
+// One connection at a time. Only the current connection's closing may start a new one, and only one
+// reconnect can be pending: otherwise two connections replace each other forever.
+let reconnectTimer = null, replaced = false;
+function scheduleReconnect(delay) {
+  if (reconnectTimer || refusedReason || replaced) return;
+  reconnectTimer = setTimeout(() => { reconnectTimer = null; connect(); }, delay);
+}
+// Sync All Speakers on the Mac: lock onto its clock again from fresh round trips, measure this
+// device's own output delay again, and play from exactly the right moment.
+function resync() {
+  pings.length = 0;
+  outputMs = null;
+  outputSamples = 0;
+  resetPlayback();
+  for (let i = 0; i < 10; i++) setTimeout(ping, i * 100);
+}
+function connect() {
+  if (refusedReason || replaced) return;
+  if (socket && (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN)) return;
+  if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+  const ws = new WebSocket(`ws://${location.hostname}:${SOCKET_PORT}`);
+  socket = ws;
+  ws.binaryType = "arraybuffer";
+  showState();
+  ws.onopen = () => {
+    if (ws !== socket) return ws.close();
+    // start: true asks the Mac to add this device (right after Start was tapped). A plain reconnect doesn't.
+    ws.send(JSON.stringify({ type: "hello", id: deviceId, kind: deviceKind(), rate: ctx ? ctx.sampleRate : 48000, proto: 2, start: freshStart }));
+    freshStart = false;
+    for (let i = 0; i < 10; i++) setTimeout(ping, i * 100);
+    showState();
+  };
+  ws.onmessage = (event) => {
+    if (ws !== socket) return;
+    if (typeof event.data !== "string") return onAudio(event.data);
+    const message = JSON.parse(event.data);
+    if (message.type === "pong") onPong(message);
+    else if (message.type === "config") {
+      // SoundMaxxing was updated: load the new page (once per version, so it can't loop).
+      if (message.version && message.version !== PAGE_VERSION) {
+        let tried = null;
+        try { tried = sessionStorage.getItem("soundmaxxing.reloadedFor"); } catch (e) {}
+        if (tried !== message.version) {
+          try { sessionStorage.setItem("soundmaxxing.reloadedFor", message.version); } catch (e) {}
+          location.reload();
+          return;
+        }
+      }
+      delayMs = message.delayMs;
+      enabled = message.enabled;
+      if (typeof message.name === "string" && message.name !== deviceName) { deviceName = message.name; $("name").textContent = deviceName; }
+      if (output && typeof message.volume === "number") output.gain.setTargetAtTime(message.volume, ctx.currentTime, 0.05);
+      pageState = message.state || (enabled ? "on" : "off");
+      if (!enabled) resetPlayback();
+      showState();
+    } else if (message.type === "resync") resync();
+    else if (message.type === "bulk") startBulk(message.bytes, message.streams);
+    else if (message.type === "bulkstop") stopBulk();
+    else if (message.type === "chirp" || message.type === "noise") playTestSound(message.type, message.atMs, message.gain);
+    else if (message.type === "replaced") {
+      // The same device connected again from somewhere else (another tab): this one steps aside.
+      replaced = true;
+      resetPlayback();
+      showState();
+    }
+    else if (message.type === "refused") { refusedReason = message.reason || "refused"; showState(); }
+  };
+  ws.onclose = () => {
+    if (ws !== socket) return;  // an old connection: nothing to do
+    resetPlayback();
+    showState();
+    if (refusedReason || replaced) return;
+    scheduleReconnect(1500);
+  };
+}
+
+// --- The button -------------------------------------------------------------------
+// One button that shows what's happening: play (start), stop, waiting (connecting or asking the Mac),
+// resume (iOS paused the sound, e.g. for a call), or not available.
+const ICONS = {
+  play: '<path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.6-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z" fill="currentColor"/>',
+  stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2.2" fill="currentColor"/>',
+  wait: '<circle cx="6" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="18" cy="12" r="1.8" fill="currentColor"/>',
+  resume: '<path d="M12 5a7 7 0 1 1-6.32 4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M4.5 4.5v5h5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
+  no: '<path d="M7 7l10 10M17 7L7 17" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>',
+};
+let buttonAction = null, shown = "";
+function setButton(look, icon, label, action) {
+  buttonAction = action;
+  const key = look + icon + label;
+  if (key === shown) return;
+  shown = key;
+  const button = $("button");
+  button.dataset.look = look;
+  button.setAttribute("aria-label", label);
+  $("icon").innerHTML = ICONS[icon];
+}
+function showState() {
+  if (!started) return setButton("start", "play", "Start", start);
+  if (refusedReason) return setButton("no", "no", "Not available", null);
+  if (replaced) return setButton("start", "play", "Play here", () => { replaced = false; connect(); });
+  if (!socket || socket.readyState !== WebSocket.OPEN) return setButton("wait", "wait", "Connecting", null);
+  if (ctx && ctx.state !== "running") return setButton("resume", "resume", "Resume", resume);
+  switch (pageState) {
+    case "waiting": return setButton("wait", "wait", "Waiting for the Mac", null);
+    case "denied": return setButton("no", "no", "Ask again", join);
+    case "full": return setButton("no", "no", "Wi-Fi is busy", join);
+    case "on": return setButton("stop", "stop", "Stop", leave);
+    default: return setButton("start", "play", "Play", join);
+  }
+}
+async function join() {
+  tryResume();
+  send({ type: "join" });
+}
+function leave() { send({ type: "leave" }); }
+async function resume() {
+  try { await ctx.resume(); } catch (e) {}
+  if (keepAlive && keepAlive.paused) keepAlive.play().catch(() => {});
+  showState();
+}
+// iOS pauses web audio for a call, Siri or another app's sound. Resume as soon as it's allowed again;
+// if it still needs a tap, the button turns into Resume.
+function tryResume() {
+  if (ctx && ctx.state !== "running" && ctx.state !== "closed") ctx.resume().catch(() => {});
+  if (keepAlive && keepAlive.paused && started) keepAlive.play().catch(() => {});
+}
+["touchend", "click", "keydown"].forEach((type) => document.addEventListener(type, tryResume, { passive: true }));
+setInterval(() => { if (started) tryResume(); }, 2000);
+
+// The lock screen and Control Center show this device with Play and Stop, which work like the button.
+function setUpMediaSession() {
+  if (!("mediaSession" in navigator)) return;
+  const session = navigator.mediaSession;
+  const handlers = { play: join, pause: leave, stop: leave };
+  for (const [action, handler] of Object.entries(handlers)) { try { session.setActionHandler(action, handler); } catch (e) {} }
+  for (const action of ["seekbackward", "seekforward", "seekto", "previoustrack", "nexttrack"]) { try { session.setActionHandler(action, null); } catch (e) {} }
+}
+function updateMediaSession() {
+  if (!("mediaSession" in navigator) || !started) return;
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({ title: deviceName || "SoundMaxxing", artist: "SoundMaxxing" });
+    navigator.mediaSession.playbackState = pageState === "on" ? "playing" : "paused";
+  } catch (e) {}
+}
+
+setInterval(ping, 1000);
+setInterval(() => {
+  showState();
+  updateMediaSession();
+  if (socket && socket.readyState === WebSocket.OPEN) {
+    const bufferedMs = ctx && nextFrame !== null ? (nextFrame / ctx.sampleRate - ctx.currentTime) * 1000 : 0;
+    if (bufferedMs < 0) playing = false;
+    socket.send(JSON.stringify({ type: "stats", rttMs: bestRtt(), errorMs, lateChunks, jumps, delayMs, needMs: needMs(), offsetMs,
+      rate: ctx ? ctx.sampleRate : 0, bufferedMs,
+      outputMs: outputSamples >= 50 ? outputMs : null,
+      lateRecent: lateTimes.filter((t) => performance.now() - t < 10000).length, bulkBytes,
+      soundRunning: ctx && ctx.state === "running" ? 1 : 0 }));
+  }
+}, 2000);
+
+// --- Start (needs a tap: browsers only allow sound after the user asks for it) ------
+function silentWavURL() {
+  const rate = 8000, frames = rate, bytes = new ArrayBuffer(44 + frames * 2), v = new DataView(bytes);
+  const text = (offset, s) => { for (let i = 0; i < s.length; i++) v.setUint8(offset + i, s.charCodeAt(i)); };
+  text(0, "RIFF"); v.setUint32(4, 36 + frames * 2, true); text(8, "WAVE"); text(12, "fmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true);
+  v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  text(36, "data"); v.setUint32(40, frames * 2, true);
+  return URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
+}
+
+async function start() {
+  if (started) return;
+  started = true;
+  setButton("wait", "wait", "Connecting", null);
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  ctx = new AudioContextClass({ latencyHint: "interactive" });
+  // iOS: "playback" makes this a music player (plays through the silent switch). The silent, looping audio
+  // file below is what keeps the sound going in the background and with the screen locked: keep it.
+  try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) {}
+  keepAlive = new Audio(silentWavURL());
+  keepAlive.loop = true;
+  keepAlive.setAttribute("playsinline", "");
+  keepAlive.play().catch(() => {});
+  const unlock = ctx.createBufferSource();
+  unlock.buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
+  unlock.connect(ctx.destination);
+  unlock.start();
+  await ctx.resume();
+  output = ctx.createGain();
+  output.connect(ctx.destination);
+  ctx.onstatechange = () => { if (ctx.state !== "running") tryResume(); showState(); };
+  if (navigator.audioSession && navigator.audioSession.addEventListener) {
+    navigator.audioSession.addEventListener("statechange", () => { tryResume(); showState(); });
+  }
+  setUpMediaSession();
+  freshStart = true;
+  connect();
+}
+
+$("button").addEventListener("click", () => { if (buttonAction) buttonAction(); });
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || !started) return;
+  tryResume();
+  connect();  // does nothing if already connected or connecting
+  showState();
+});
+showState();
+if (params.get("autostart") === "1") start();
+</script>
+</body>
+</html>

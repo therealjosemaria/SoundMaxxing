@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="330" viewBox="0 0 880 330" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>How SoundMaxxing lines up every device</title>
+  <defs>
+    <linearGradient id="wait" x1="0" x2="1">
+      <stop offset="0" stop-color="#7a3ff2" stop-opacity="0.25"/>
+      <stop offset="1" stop-color="#7a3ff2" stop-opacity="0.55"/>
+    </linearGradient>
+    <linearGradient id="own" x1="0" x2="1">
+      <stop offset="0" stop-color="#f94d78"/>
+      <stop offset="1" stop-color="#ff8a5c"/>
+    </linearGradient>
+  </defs>
+  <style>
+    .label { font-size: 15px; font-weight: 600; fill: #808a96; }
+    .small { font-size: 13px; fill: #808a96; }
+    .bar-text { font-size: 12px; font-weight: 600; fill: #ffffff; }
+    .wait-text { font-size: 12px; font-weight: 600; fill: #7a3ff2; }
+  </style>
+
+  <!-- time axis: 0 ms at x=230, 300 ms at x=830 (2 px per ms) -->
+  <text x="230" y="28" class="small" text-anchor="middle">captured</text>
+  <line x1="230" y1="38" x2="230" y2="272" stroke="#808a96" stroke-width="1.5" stroke-dasharray="4 5"/>
+  <text x="830" y="28" class="small" text-anchor="middle" style="font-weight:600; fill:#2ea043">heard together</text>
+  <line x1="830" y1="38" x2="830" y2="272" stroke="#2ea043" stroke-width="3"/>
+
+  <!-- MacBook Pro Speakers: 16 ms own delay -->
+  <text x="20" y="70" class="label">Mac speakers</text>
+  <rect x="230" y="52" width="568" height="28" rx="6" fill="url(#wait)"/>
+  <text x="246" y="71" class="wait-text">waits 284 ms</text>
+  <rect x="798" y="52" width="32" height="28" rx="6" fill="url(#own)"/>
+
+  <!-- JBL Flip 6: about 200 ms -->
+  <text x="20" y="122" class="label">Bluetooth speaker</text>
+  <rect x="230" y="104" width="200" height="28" rx="6" fill="url(#wait)"/>
+  <text x="246" y="123" class="wait-text">waits 100 ms</text>
+  <rect x="430" y="104" width="400" height="28" rx="6" fill="url(#own)"/>
+  <text x="446" y="123" class="bar-text">its own delay, 200 ms (measured)</text>
+
+  <!-- Display: 70 ms -->
+  <text x="20" y="174" class="label">TV or monitor</text>
+  <rect x="230" y="156" width="460" height="28" rx="6" fill="url(#wait)"/>
+  <text x="246" y="175" class="wait-text">waits 230 ms</text>
+  <rect x="690" y="156" width="140" height="28" rx="6" fill="url(#own)"/>
+  <text x="702" y="175" class="bar-text">70 ms</text>
+
+  <!-- iPhone over Wi-Fi: about 150 ms -->
+  <text x="20" y="226" class="label">iPhone on Wi-Fi</text>
+  <rect x="230" y="208" width="300" height="28" rx="6" fill="url(#wait)"/>
+  <text x="246" y="227" class="wait-text">waits 150 ms</text>
+  <rect x="530" y="208" width="300" height="28" rx="6" fill="url(#own)"/>
+  <text x="546" y="227" class="bar-text">Wi-Fi and the phone, 150 ms</text>
+
+  <!-- legend -->
+  <rect x="230" y="292" width="16" height="16" rx="4" fill="url(#wait)"/>
+  <text x="254" y="305" class="small">SoundMaxxing holds the sound back</text>
+  <rect x="520" y="292" width="16" height="16" rx="4" fill="url(#own)"/>
+  <text x="544" y="305" class="small">the device's own delay (reported or measured)</text>
+</svg>
