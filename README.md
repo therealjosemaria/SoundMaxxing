@@ -14,6 +14,7 @@
   <a href="#install">Install in one line</a> ·
   <a href="#features">Features</a> ·
   <a href="#how-it-compares">How it compares</a> ·
+  <a href="#load-test">Load test</a> ·
   <a href="#how-it-works">How it works</a>
 </p>
 
@@ -136,6 +137,17 @@ cd SoundMaxxing
   are on the Mac.
 - There's no ready-made download to double-click yet: one that opens without warnings needs Apple's
   paid Developer ID and notarization.
+
+## Uninstall
+
+In the panel: **Options (⋯) > Uninstall SoundMaxxing…**. Or in Terminal:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/therealjosemaria/SoundMaxxing/main/uninstall.sh | bash
+```
+
+Either one gives your Mac its sound back, moves the app to the Trash, and removes its Dock icon,
+login item, settings and permissions.
 
 ## Use
 
@@ -268,20 +280,88 @@ soundmaxxing tick-page iPhone
 
 ## Load test
 
-Measured on a MacBook Pro on Wi‑Fi 5 (5 GHz, 80 MHz channel, 390 Mbit/s link, a fair −72 dBm
-signal), with an iPad and an iPhone near the router:
+How many speakers, iPhones and iPads one Mac can feed, and where it starts to strain. Measured on
+30 December 2026, with every speaker and device muted, on this setup:
 
-- **The Mac itself** is not the limit: 200 simulated devices played with no gaps, using about half of
-  one CPU core.
-- **Wi‑Fi** carried 32 devices' worth of uncompressed sound (45 Mbit/s) cleanly to the iPad and the
-  iPhone together. At 64 devices' worth (91 Mbit/s asked) it topped out at about 60 Mbit/s and sound
-  dropped out on both. It recovered within 15 seconds of removing the load. The iPad on its own,
-  later, carried 64 devices' worth with no queue at all: the device with the weakest link (here the
-  iPhone, near the floor) sets the limit for everyone.
-- The music stays on the home network: it doesn't use the internet connection, only Wi‑Fi airtime
-  (each extra device makes the Mac's Wi‑Fi send one more stream, which then crosses the air again
-  from the router). On an older router, a 2.4 GHz network or a weak signal, expect fewer devices;
-  the device limit and the live checks above hold new devices back before quality suffers.
+| | |
+| --- | --- |
+| 💻 Mac | MacBook Pro 14-inch (Apple M1 Pro, 2021), macOS 26.6 |
+| 📶 Router | TP-Link Archer VR1600v, Wi‑Fi 5 (802.11ac), WMM on |
+| 📡 Wi‑Fi | 5 GHz, channel 149, 80 MHz wide; the Mac's signal −72 dBm (fair), link 390 Mbit/s |
+| 📱 Receiving | an iPad and an iPhone near the router, both playing at once |
+| 🔈 Also playing | the Mac's speakers and an HDMI monitor |
+| 🎼 One device's worth | one uncompressed stream, 1.4 Mbit/s; real music, lossless, is about 1.0 Mbit/s |
+
+### 📶 Wi‑Fi: how much it carried
+
+<p align="center"><img src="docs/images/wifi-load.svg" width="860" alt="Wi-Fi load test: sent and carried Mbit/s at 2, 8, 16, 32, 64 and 96 devices' worth"></p>
+
+| Devices' worth | Sent, Mbit/s | Carried, Mbit/s | iPad | iPhone | Result |
+| ---: | ---: | ---: | --- | --- | :---: |
+| 2 | 2.8 | 2.8 | ping 7 ms, nothing late | ping 8 ms, nothing late | ✅ |
+| 8 | 11.3 | 11.3 | ping 9 ms, nothing late | ping 9 ms, nothing late | ✅ |
+| 16 | 22.7 | 22.6 | 2 late chunks | one Wi‑Fi stall: 67 late chunks, a 0.6 s wait | ⚠️ |
+| 32 | 45.3 | 45.3 | ping 20 ms, nothing late | ping 18 ms, nothing late | ✅ |
+| 64 | 90.7 | 59.3 | sound late, waits up to 1.7 s | sound late, waits up to 3.1 s | ❌ |
+| 96 | 136 | 62.1 | sound late | sound late | ❌ |
+
+Pings are the 95th percentile. 15 seconds after the extra load stopped, both were back to nothing
+late. The iPad alone, later, carried 64 devices' worth with no queue: the device with the weakest link
+(here the iPhone, near the floor) sets the pace for everyone.
+
+**So:** this Wi‑Fi carried about **45 Mbit/s cleanly** and topped out near 60. The default limit of
+**24 phones and tablets** is about 25 Mbit/s of real music: roughly half of the clean amount, leaving
+room for everything else on the network and for the extra overhead of many separate phones.
+
+### 💻 The Mac itself
+
+<p align="center"><img src="docs/images/mac-load.svg" width="860" alt="Mac load test: CPU used at 10, 50, 100, 150 and 200 simulated devices; 300 was too many"></p>
+
+Simulated devices on the same Mac: up to **200 played with no gaps**, every chunk on time (95% within
+24 ms of being sent), using about half of one CPU core. At 300 the app stopped answering. The Mac is
+not what limits a normal setup; the Wi‑Fi is.
+
+### 🎚️ How the limit is set on your network
+
+<p align="center"><img src="docs/images/device-limit.svg" width="860" alt="The limit starts at 24, a silent test on first play sets it to 60% of the clean amount (never above 24), and real use adjusts it by one"></p>
+
+Each network (recognized by its router) gets its own limit, so it changes with where you are:
+
+| The silent test carried cleanly | Limit |
+| ---: | :---: |
+| 40 devices' worth or more | **24** (the default) |
+| 32 | 19 |
+| 24 | 14 |
+| 16 | 9 |
+| 8 | 4 |
+| 4 | 2 |
+
+- 🔇 **First play on a new network:** a silent test of under 10 seconds sends one device extra filler
+  in steps (4, 8, 16, 24, 32, 40 devices' worth) and stops at the first sign of a queue. The limit
+  becomes 60% of the last clean step, never above 24.
+- ⏫ **Learning from use:** when someone has to wait and the network has been calm for a minute, the
+  limit goes up by one (to 64 at most). If that brings strain within a minute, it goes back down.
+- 📍 **The Mac moved:** if its own Wi‑Fi signal changes by 8 dB or more, it tests again.
+- 🛟 **A busy moment** (someone else's download): a device that can't keep up gets lighter sound
+  (12-bit, then 10-bit) instead of gaps, new devices wait, and a device that keeps breaking up pauses
+  for 30 seconds (longer if it happens again) and resumes on its own.
+
+The question mark next to **+** in the panel shows this network's limit.
+
+### ⚖️ Trade-offs
+
+| More of… | Costs | What SoundMaxxing does |
+| --- | --- | --- |
+| 🔵 Bluetooth speakers | About 0.2 s more delay for everyone: every device waits for the slowest | Measures each one; the delay stays as short as the slowest device allows |
+| 📱 Phones and tablets | Wi‑Fi airtime, about 1 Mbit/s each | The device limit above, priority marking, lighter sound only under strain |
+| 📶 A weaker or busier Wi‑Fi | A lower clean amount | The silent test lowers the limit; live checks hold new devices back |
+| 🎼 Sound quality | Bandwidth | Lossless by default; fewer bits only for a device that can't keep up, and back after 30 calm seconds |
+
+Typical shared delay: 0.12 s for the Mac's own speakers alone, about 0.17 s with a monitor or
+iPhones and iPads (it was 0.17 s throughout the test above), about 0.3 s with a Bluetooth speaker.
+Music doesn't mind; video on the Mac can look ahead of its sound by that much.
+
+On an older router, 2.4 GHz or a weak signal, expect a lower limit: the test above finds it on its own.
 
 ## Limits
 
@@ -340,7 +420,10 @@ Updated with every change.
   ([`docs/logo`](docs/logo): `make-logo.mjs` draws it, `render-icons.mjs` makes the app icon).
 - In the Dock: clicking it (or opening the app) opens the panel; at login it stays in the menu bar.
 - One-line install (`install.sh`): command line tools if needed, a build for that Mac, Applications,
-  the Dock.
+  the Dock. One-line uninstall too (`uninstall.sh`, or Options > Uninstall SoundMaxxing…).
+- Logo: the S and the M the same height and stroke.
+- Load test written up with the setup, charts, the per-step results, how the limit is set, and the
+  trade-offs.
 - Colours: the panel keeps macOS's own (your accent colour, orange for the microphone); the logo is
   black and white, and the iPhone and iPad page and these pictures use Apple's system blue, black,
   white and grey.

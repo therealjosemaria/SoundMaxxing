@@ -18,10 +18,15 @@ const loopB = [[572, 515], [582, 512], [598, 500], [618, 480], [638, 455], [656,
   [704, 305], [707, 278], [705, 258], [698, 250], [690, 252], [681, 262], [672, 280], [665, 305], [660, 340], [656, 380],
   [653, 430], [651, 480], [649, 525]];
 
-// The M moves up to share the S's baseline and in toward it, so the two read as one mark.
-const mShift = [-296, -150];
-const shift = (pts, [dx, dy]) => pts.map(([x, y]) => [x + dx, y + dy]);
-const strokes = [S, bar, shift(loopA, mShift), shift(loopB, mShift)];
+// The two letters the same size: the M is scaled (its points, so every stroke keeps the same
+// thickness) to the S's full height, tops and bottoms aligned, and set just after the S.
+const bounds = pts => ({ minX: Math.min(...pts.map(p => p[0])), maxX: Math.max(...pts.map(p => p[0])),
+                         minY: Math.min(...pts.map(p => p[1])), maxY: Math.max(...pts.map(p => p[1])) });
+const sBox = bounds([...S, ...bar]), mBox = bounds([...loopA, ...loopB]);
+const mScale = (sBox.maxY - sBox.minY) / (mBox.maxY - mBox.minY);
+const mLeft = bar[bar.length - 1][0] + 26;  // a small gap after the foot of the S's line
+const placeM = pts => pts.map(([x, y]) => [(x - mBox.minX) * mScale + mLeft, (y - mBox.minY) * mScale + sBox.minY]);
+const strokes = [S, bar, placeM(loopA), placeM(loopB)];
 
 // Smooth curve through the points (centripetal Catmull-Rom as cubic Béziers).
 function path(points) {

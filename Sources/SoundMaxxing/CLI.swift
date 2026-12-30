@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// `SoundMaxxing <command>`: the same features as the panel, from Terminal. Most commands talk to the
 /// running menu bar app, which does the playing.
@@ -17,6 +17,7 @@ enum CLI {
       tick-page <name> [off]  tick (or untick) an iPhone or iPad
       url                     show the address to open on an iPhone or iPad
       reset-timing            forget timing corrections; every device uses automatic timing
+      uninstall               remove SoundMaxxing: the app, its Dock icon, settings and permissions
     """
 
     static func run(_ arguments: [String]) -> Int32 {
@@ -126,6 +127,16 @@ enum CLI {
             guard let reply = callApp("/api/lipsync?on=\(on ? 1 : 0)") else { return fail("Open the SoundMaxxing app first.") }
             guard reply["installed"] as? Bool == true else { return fail("This Mac doesn't have the lip-sync output.") }
             print("Lip sync \(on ? "on" : "off").")
+        case "uninstall":
+            // Quit the app first (it hands the Mac's sound back), then remove everything.
+            for app in NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "") {
+                app.terminate()
+            }
+            for _ in 0..<50 where !NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "").isEmpty {
+                Thread.sleep(forTimeInterval: 0.1)
+            }
+            Uninstaller.run()
+            print("SoundMaxxing is uninstalled (the app is in the Trash).")
         case "help", "--help", "-h":
             print(usage)
         default:

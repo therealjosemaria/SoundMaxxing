@@ -414,6 +414,17 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Asks, then removes SoundMaxxing completely (see `Uninstaller`) and quits.
+    func uninstall() {
+        FloatingAlert.show(title: "Uninstall SoundMaxxing?", message: Uninstaller.summary, buttons: ["Uninstall", "Cancel"],
+                           icon: NSApp.applicationIconImage) { choice in
+            guard choice == 0 else { return }
+            self.engine.prepareForQuit()
+            Uninstaller.run()
+            exit(0)
+        }
+    }
+
     func forgetPages() {
         FloatingAlert.show(title: "Forget all iPhones and iPads?", message: "", buttons: ["Forget", "Cancel"]) { choice in
             if choice == 0 { self.engine.forgetPages() }
@@ -608,6 +619,8 @@ struct PanelView: View {
                     Toggle("Ask Before Using the Microphone", isOn: Binding(get: { model.askBeforeMicrophone }, set: { model.setAskBeforeMicrophone($0) }))
                     Toggle("Open at Login", isOn: Binding(get: { model.openAtLogin }, set: { model.setOpenAtLogin($0) }))
                     if !Settings.allowedPages.isEmpty { Button("Forget iPhones and iPads…", action: model.forgetPages) }
+                    Divider()
+                    Button("Uninstall SoundMaxxing…", action: model.uninstall)
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
