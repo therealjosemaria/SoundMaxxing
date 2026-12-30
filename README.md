@@ -177,6 +177,10 @@ Click SoundMaxxing in the Dock (or the speaker icon in the menu bar): its panel 
 bar icon. Turn on **Multi-Speaker** and tick the speakers you want. Each one has its own volume
 slider. If they ever sound out of step, click **Sync**.
 
+<p align="center">
+  <img src="docs/images/menu-bar.png" width="480" alt="The SoundMaxxing icon in the menu bar, circled in red, between Wi-Fi and Control Center">
+</p>
+
 macOS asks for permissions the first time:
 
 | Permission | Why |
@@ -484,6 +488,7 @@ Updated with every change.
   the app's old permissions so macOS asks again cleanly. If the download isn't there, it builds from
   source as before.
 - The live demo page is gone; the two lip-sync screenshots show it.
+- Use: a picture of the menu bar with SoundMaxxing's icon circled, so it's easy to find.
 
 **Next**
 
