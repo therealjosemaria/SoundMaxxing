@@ -42,6 +42,16 @@ SOUNDMAXXING_ARCHS="$(uname -m)" ./build.sh install > "$SOURCE/build.log" 2>&1 |
 if [[ -z "${SOUNDMAXXING_NO_DOCK:-}" ]] && ! defaults read com.apple.dock persistent-apps 2>/dev/null | grep -q "SoundMaxxing.app"; then
   defaults write com.apple.dock persistent-apps -array-add \
     '<dict><key>tile-data</key><dict><key>file-data</key><dict><key>_CFURLString</key><string>/Applications/SoundMaxxing.app</string><key>_CFURLStringType</key><integer>0</integer></dict></dict></dict>'
+  # Not twice: drop it from the Dock's recent apps (it was just running there).
+  /usr/bin/python3 - <<'PY' 2>/dev/null || true
+import plistlib, subprocess
+dock = plistlib.loads(subprocess.run(["defaults", "export", "com.apple.dock", "-"], capture_output=True, check=True).stdout)
+recent = dock.get("recent-apps", [])
+kept = [app for app in recent if "SoundMaxxing.app" not in str(app.get("tile-data", {}).get("file-data", {}).get("_CFURLString", ""))]
+if len(kept) != len(recent):
+    dock["recent-apps"] = kept
+    subprocess.run(["defaults", "import", "com.apple.dock", "-"], input=plistlib.dumps(dock), check=True)
+PY
   killall Dock 2>/dev/null || true
 fi
 
