@@ -69,7 +69,7 @@ build_from_source() {
   ditto "$source/build/SoundMaxxing.app" "$APP"
 }
 
-requirement() { codesign -d -r- "$APP" 2>/dev/null | sed -n 's/^designated => //p'; }
+requirement() { codesign -d -r- "$APP" 2>/dev/null | sed -n 's/^.*designated => //p'; }  # ad-hoc: "# designated => cdhash ..."
 before=$( [[ -d "$APP" ]] && requirement || true)
 if [[ -n "${SOUNDMAXXING_BUILD:-}" ]]; then
   build_from_source
