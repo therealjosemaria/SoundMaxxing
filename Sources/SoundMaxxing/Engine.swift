@@ -281,8 +281,8 @@ final class Capture {
 
     /// The last `ms` of captured sound (mono) and when its first frame was captured (host ms). For tests.
     func recent(ms: Double) -> (samples: [Float], startMs: Double)? {
-        guard let position = ring.position() else { return nil }
-        let count = min(Int(ms / 1000 * rate), ring.capacity - 4096, position.written)
+        guard ms.isFinite, ms > 0, let position = ring.position() else { return nil }
+        let count = min(Int(min(ms, 4000) / 1000 * rate), ring.capacity - 4096, position.written)
         guard count > 0 else { return nil }
         let first = position.written - count
         var samples = [Float](repeating: 0, count: count)
@@ -440,7 +440,7 @@ final class DeviceOutput {
     private let sharesCaptureClock: Bool
     private var nextExactFrame: Int?
     /// Coefficients for converting from the capture's rate (a pointer, so the audio thread can read it
-    /// while the main thread swaps it).
+    /// while MultiSpeaker's queue swaps it).
     private var coefficients: UnsafeMutablePointer<Float>
     private var preparedCaptureRate = 0.0
     /// Planned test sounds: when each should start being heard, the samples, and a gain.
@@ -607,6 +607,14 @@ final class PlaybackEngine {
     /// The device whose clock paces the capture now.
     private(set) var clockUID: String?
     private var lastUnderruns: [String: Int] = [:]
+    /// The shared delay at most: well inside what the capture keeps (4 seconds), whatever a device reports.
+    static let maxDelayMs = 1500.0
+    /// Extra time after speakers ran short of captured sound (see `checkUnderruns`), on top of what the
+    /// devices need. 20 ms more each time, up to `maxExtraMs`; 20 ms less after each 5 minutes without a
+    /// shortfall; none after Sync.
+    private(set) var extraMs = 0.0
+    static let maxExtraMs = 60.0
+    private var extraChangedTicks = 0.0
 
     /// Starts capturing (muting the apps) and playing on `speakers`.
     func start(speakers: [String], hiddenMs: [String: Double], clockUID: String) throws {
@@ -621,6 +629,7 @@ final class PlaybackEngine {
         for output in outputs.values { output.stop() }
         outputs = [:]
         capture.stop()
+        extraMs = 0
     }
 
     /// Restarts just the capture: to add the microphone while a sync or balance listens, and to take it
@@ -666,25 +675,35 @@ final class PlaybackEngine {
     }
 
     /// Picks the shared delay: enough for the slowest speaker (and iPhones or iPads) plus a margin, so
-    /// every speaker can find its samples already captured. `fromScratch` drops any extra time added
-    /// after speakers ran short.
+    /// every speaker can find its samples already captured, plus any extra time added after speakers ran
+    /// short. `fromScratch` (Sync) drops that extra time. Never more than `maxDelayMs`.
     func updateDelay(pagesNeedMs: Double, fromScratch: Bool = false) {
-        let slowest = outputs.values.map { $0.latencyTicks / HostTicks.perMs }.max() ?? 0
-        let wanted = max(slowest + 90, pagesNeedMs, 120)
+        if fromScratch { extraMs = 0 }
+        let slowest = outputs.values.map { $0.latencyTicks / HostTicks.perMs }.filter(\.isFinite).max() ?? 0
+        let pages = pagesNeedMs.isFinite ? pagesNeedMs : 0
+        let wanted = min(max(slowest + 90, pages, 120) + extraMs, Self.maxDelayMs)
         // Only move when it matters: every move is a tiny skip.
         if fromScratch || abs(wanted - delayMs) > 15 || wanted > delayMs {
             delayTicks = (wanted / 10).rounded(.up) * 10 * HostTicks.perMs
         }
     }
 
-    /// Called every couple of seconds: if a speaker ran out of captured sound, give everyone more time.
+    /// Called every couple of seconds: if a speaker ran out of captured sound, give everyone 20 ms more
+    /// (see `extraMs`); after 5 minutes without that, 20 ms less. Call `updateDelay` after it.
     func checkUnderruns() -> Bool {
         var starved = false
         for (uid, output) in outputs {
             if output.underruns - (lastUnderruns[uid] ?? 0) > 3 { starved = true }
             lastUnderruns[uid] = output.underruns
         }
-        if starved { delayTicks = min(delayTicks + 20 * HostTicks.perMs, 1500 * HostTicks.perMs) }
+        let now = HostTicks.now
+        if starved {
+            extraMs = min(extraMs + 20, Self.maxExtraMs)
+            extraChangedTicks = now
+        } else if extraMs > 0, now - extraChangedTicks > 300_000 * HostTicks.perMs {
+            extraMs = max(0, extraMs - 20)
+            extraChangedTicks = now
+        }
         return starved
     }
 }

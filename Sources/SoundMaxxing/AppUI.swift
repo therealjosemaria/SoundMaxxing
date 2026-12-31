@@ -57,7 +57,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         guard TestOptions.demo == nil else { return }
-        MultiSpeaker.shared.prepareForQuit()
+        let engine = MultiSpeaker.shared
+        engine.onQueue { engine.prepareForQuit() }
     }
 }
 
@@ -94,6 +95,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var askBeforeMicrophone = Settings.askBeforeMicrophone
     /// Lip sync for video is on (and its driver installed).
     @Published private(set) var lipSyncOn = false
+    /// The lip-sync driver is installed.
+    @Published private(set) var lipSyncInstalled = false
+    /// Some iPhone or iPad is paired.
+    @Published private(set) var hasPairedPages = false
     /// How many iPhones and iPads can play at once on this network.
     @Published private(set) var pageLimit = WiFiGuard.startingLimit
     @Published private(set) var connecting: String?
@@ -108,32 +113,41 @@ final class AppModel: ObservableObject {
     private var bannerTimer: Timer?
     private var outcomeTimer: Timer?
 
+    /// Everything that talks to macOS's sound service runs on the engine's queue (see `MultiSpeaker`);
+    /// the panel only shows what it last read (`PanelState`), so it never waits.
     let engine = MultiSpeaker.shared
     private var timer: Timer?
     private var maintenanceQueued = false
+    private var maintaining = false
+    private var refreshing = false
+    private var refreshAgain = false
     private var lastActive: Bool?
     private var volumeObservation: Audio.VolumeObservation?
     private var observedVolumeDevice = AudioObjectID(kAudioObjectUnknown)
+    /// The + window while it's open, and its pairing code.
+    private var pairingWindow: (alert: FloatingAlert, code: String)?
 
     func start() {
-        engine.startServing()
         engine.onPagesChanged = { [weak self] in self?.refresh() }
         engine.onStateChanged = { [weak self] in self?.refresh() }
-        engine.onPairingRequest = { [weak self] id, name in self?.askToPair(id, name) }
-        engine.onListeningChanged = { [weak self] in self?.listening = self?.engine.isListening ?? false }
+        engine.onPaired = { [weak self] code in self?.paired(code) }
+        engine.onListeningChanged = { [weak self] on in self?.listening = on }
         engine.onDeviceStarted = { [weak self] id in self?.deviceStarted(id) }
         engine.panelOpener = { done in
-            Self.clickMenuBarIcon()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-                let panel = NSApp.windows.first { window in
-                    window.isVisible && !String(describing: type(of: window)).contains("StatusBar") && window.frame.width >= 300
+            DispatchQueue.main.async {
+                Self.clickMenuBarIcon()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    let panel = NSApp.windows.first { window in
+                        window.isVisible && !String(describing: type(of: window)).contains("StatusBar") && window.frame.width >= 300
+                    }
+                    guard let panel else { return done(["ok": false]) }
+                    done(["ok": true, "window": panel.windowNumber, "x": panel.frame.minX, "y": panel.frame.minY,
+                          "width": panel.frame.width, "height": panel.frame.height])
                 }
-                guard let panel else { return done(["ok": false]) }
-                done(["ok": true, "window": panel.windowNumber, "x": panel.frame.minX, "y": panel.frame.minY,
-                      "width": panel.frame.width, "height": panel.frame.height])
             }
         }
         engine.onProblem = { [weak self] message in self?.notify("SoundMaxxing", message) }
+        engine.async { self.engine.startServing() }
         Audio.observe([kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultOutputDevice]) { [weak self] in
             self?.followVolumeDevice()
             self?.queueMaintenance()
@@ -196,15 +210,24 @@ final class AppModel: ObservableObject {
 
     /// The panel's volume slider moves the moment the volume keys do, and every speaker follows at once.
     private func followVolumeDevice() {
-        let device = Audio.defaultOutput
-        guard device != observedVolumeDevice else { return }
-        observedVolumeDevice = device
-        volumeObservation = Audio.VolumeObservation(device: device) { [weak self] in
-            guard let self else { return }
-            self.masterVolume = Audio.volume(of: Audio.defaultOutput).map(Double.init)
-            self.engine.applyGainsNow()
+        engine.async {
+            let device = Audio.defaultOutput
+            let volume = Audio.volume(of: device).map(Double.init)
+            DispatchQueue.main.async {
+                self.masterVolume = volume
+                guard device != self.observedVolumeDevice else { return }
+                self.observedVolumeDevice = device
+                self.volumeObservation = Audio.VolumeObservation(device: device) { [weak self] in self?.volumeChanged() }
+            }
         }
-        masterVolume = Audio.volume(of: device).map(Double.init)
+    }
+
+    private func volumeChanged() {
+        engine.async {
+            let volume = Audio.volume(of: Audio.defaultOutput).map(Double.init)
+            self.engine.applyGainsNow()
+            DispatchQueue.main.async { self.masterVolume = volume }
+        }
     }
 
     private func queueMaintenance() {
@@ -216,13 +239,55 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Every couple of seconds (see `MultiSpeaker.maintain`). Skipped while the last one is still running.
     private func maintain() {
-        engine.maintain()
+        guard !maintaining else { return }
+        maintaining = true
+        engine.async {
+            self.engine.maintain()
+            DispatchQueue.main.async { self.maintaining = false }
+        }
         refresh()
     }
 
+    /// What the panel shows, read on the engine's queue.
+    private struct PanelState {
+        var speakers: [DeviceRow] = []
+        var pages: [DeviceRow] = []
+        var levels: [String: Double] = [:]
+        var masterVolume: Double?
+        var active = false
+        var listening = false
+        var pageLimit = WiFiGuard.startingLimit
+        var problem: String?
+        var openAtLogin = false
+        var lipSyncOn = false
+        var lipSyncInstalled = false
+        var hasPairedPages = false
+    }
+
+    /// Reads everything the panel shows, on the engine's queue, then shows it. Calls while one is under way
+    /// make one more afterwards.
     func refresh() {
         guard TestOptions.demo == nil else { return }  // the demo shows its example devices only
+        guard !refreshing else { refreshAgain = true; return }
+        refreshing = true
+        engine.async {
+            let state = self.readState()
+            DispatchQueue.main.async {
+                self.show(state)
+                self.refreshing = false
+                if self.refreshAgain {
+                    self.refreshAgain = false
+                    self.refresh()
+                }
+            }
+        }
+    }
+
+    /// On the engine's queue.
+    private func readState() -> PanelState {
+        var state = PanelState()
         let ticked = Set(Settings.selected)
         let devices = Audio.outputDevices()
         var rows = devices.map { device in
@@ -234,7 +299,7 @@ final class AppModel: ObservableObject {
             rows.append(DeviceRow(id: paired.outputUID, name: paired.name, symbol: "hifispeaker", ticked: ticked.contains(paired.outputUID),
                                   available: false, isPage: false, interrupted: false, paired: paired))
         }
-        speakers = rows
+        state.speakers = rows
 
         let open = StreamServer.shared.speakers
         let tickedPages = Set(Settings.tickedPages)
@@ -250,15 +315,33 @@ final class AppModel: ObservableObject {
             pageRows.append(DeviceRow(id: id, name: name, symbol: Self.pageSymbol(name), ticked: true, available: false,
                                       isPage: true, interrupted: false, paired: nil))
         }
-        pages = pageRows
-        levels = Dictionary(uniqueKeysWithValues: (rows + pageRows).map { ($0.id, engine.level(of: $0.id)) })
-        masterVolume = Audio.volume(of: Audio.defaultOutput).map(Double.init)
-        active = engine.isActive
-        listening = engine.isListening
-        pageLimit = engine.pageLimit
-        problem = engine.problem ?? StreamServer.shared.startError
-        openAtLogin = SMAppService.mainApp.status == .enabled
-        lipSyncOn = Settings.lipSyncEnabled && LipSyncOutput.isInstalled
+        state.pages = pageRows
+        state.levels = Dictionary(uniqueKeysWithValues: (rows + pageRows).map { ($0.id, engine.level(of: $0.id)) })
+        state.masterVolume = Audio.volume(of: Audio.defaultOutput).map(Double.init)
+        state.active = engine.isActive
+        state.listening = engine.isListening
+        state.pageLimit = engine.pageLimit
+        state.problem = engine.problem ?? StreamServer.shared.startError
+        state.openAtLogin = SMAppService.mainApp.status == .enabled
+        state.lipSyncInstalled = LipSyncOutput.isInstalled
+        state.lipSyncOn = Settings.lipSyncEnabled && state.lipSyncInstalled
+        state.hasPairedPages = engine.hasPairedPages
+        return state
+    }
+
+    private func show(_ state: PanelState) {
+        speakers = state.speakers
+        pages = state.pages
+        levels = state.levels
+        masterVolume = state.masterVolume
+        active = state.active
+        listening = state.listening
+        pageLimit = state.pageLimit
+        problem = state.problem
+        openAtLogin = state.openAtLogin
+        lipSyncOn = state.lipSyncOn
+        lipSyncInstalled = state.lipSyncInstalled
+        hasPairedPages = state.hasPairedPages
         if active != lastActive {
             lastActive = active
             if #available(macOS 26.0, *) { ControlCenter.shared.reloadControls(ofKind: Self.controlKind) }
@@ -268,29 +351,37 @@ final class AppModel: ObservableObject {
     // MARK: Actions
 
     func setActive(_ on: Bool) {
-        if on {
-            if let error = engine.activate() { notify("Can't turn on Multi-Speaker", error) }
-        } else {
-            engine.deactivate()
+        active = on  // the switch moves at once; the rest follows when it's done
+        engine.async {
+            var error: String?
+            if on { error = self.engine.activate() } else { self.engine.deactivate() }
+            DispatchQueue.main.async {
+                if let error { self.notify("Can't turn on Multi-Speaker", error) }
+                self.refresh()
+            }
         }
-        refresh()
     }
 
     func toggle(_ row: DeviceRow) {
         if row.isPage {
-            _ = engine.setPageTicked(row.id, !row.ticked)
-            if !row.ticked, !engine.isActive, let error = engine.activate() { notify("Can't turn on Multi-Speaker", error) }
-            return refresh()
+            engine.async {
+                _ = self.engine.setPageTicked(row.id, !row.ticked)
+                let error = !row.ticked && !self.engine.isActive ? self.engine.activate() : nil
+                DispatchQueue.main.async {
+                    if let error { self.notify("Can't turn on Multi-Speaker", error) }
+                    self.refresh()
+                }
+            }
+            return
         }
         if let paired = row.paired, !row.ticked {
             connecting = row.id
             DispatchQueue.global(qos: .userInitiated).async {
                 let uid = Bluetooth.connect(paired)
+                if let uid { self.engine.async { _ = self.engine.setSelected(uid, true) } }
                 DispatchQueue.main.async {
                     self.connecting = nil
-                    if let uid {
-                        _ = self.engine.setSelected(uid, true)
-                    } else {
+                    if uid == nil {
                         self.notify("Couldn't connect \(paired.name)", "Make sure it's on and not connected to another device, like your phone.")
                     }
                     self.refresh()
@@ -298,23 +389,23 @@ final class AppModel: ObservableObject {
             }
             return
         }
-        _ = engine.setSelected(row.id, !row.ticked)
+        engine.async { _ = self.engine.setSelected(row.id, !row.ticked) }
         refresh()
     }
 
     func rename(_ id: String, _ name: String) {
-        engine.renamePage(id, to: name)
+        engine.async { self.engine.renamePage(id, to: name) }
         refresh()
     }
 
     func setLevel(_ id: String, _ value: Double) {
-        engine.setLevel(id, value)
+        engine.async { self.engine.setLevel(id, value) }
         levels[id] = value
     }
 
     /// Same as the volume keys: changes every speaker together, keeping their balance.
     func setMasterVolume(_ value: Double) {
-        Audio.setVolume(of: Audio.defaultOutput, to: Float(value))
+        engine.async { Audio.setVolume(of: Audio.defaultOutput, to: Float(value)) }
         masterVolume = value
     }
 
@@ -332,8 +423,8 @@ final class AppModel: ObservableObject {
         askBeforeMicrophone = on
     }
 
-    func shift(_ id: String, by amount: Double) { engine.shift(id, byMs: amount) }
-    func resetTiming() { engine.resetTiming() }
+    func shift(_ id: String, by amount: Double) { engine.async { self.engine.shift(id, byMs: amount) } }
+    func resetTiming() { engine.async { self.engine.resetTiming() } }
 
     /// Sync: with the microphone (when allowed) every device is measured and lined up in about a second;
     /// without it, every device is re-timed from what it reports.
@@ -343,7 +434,7 @@ final class AppModel: ObservableObject {
             if allowed {
                 self.run(.sync) { try self.engine.listenSync() }
             } else {
-                self.run(.sync) { try onMain { try self.engine.syncAll() } }
+                self.run(.sync) { try self.engine.onQueue { try self.engine.syncAll() } }
             }
         }
     }
@@ -367,10 +458,13 @@ final class AppModel: ObservableObject {
     /// or a display that doesn't state its delay) and the microphone is always allowed. Otherwise its
     /// reported delay is used right away.
     private func deviceStarted(_ id: String) {
-        guard !Settings.askBeforeMicrophone, Microphone.isAuthorized, engine.needsListening(id) else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-            guard self.working == nil, self.engine.isActive, !self.engine.isListening else { return }
-            self.run(.sync) { try self.engine.listenSync(ids: [id]) }
+        guard !Settings.askBeforeMicrophone, Microphone.isAuthorized else { return }
+        engine.async {
+            guard self.engine.needsListening(id) else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                guard self.working == nil, self.active, !self.listening else { return }
+                self.run(.sync) { try self.engine.listenSync(ids: [id]) }
+            }
         }
     }
 
@@ -419,26 +513,48 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// The + window: a QR code that pairs one iPhone or iPad (see `Pairing`). It closes by itself once the
+    /// device has paired. Copy Link keeps the link working for 10 minutes, to send it to the device.
     func addPage() {
-        let url = StreamServer.pageURL
+        if let open = pairingWindow {
+            open.alert.dismiss()
+            StreamServer.shared.endPairing(open.code)
+        }
+        let code = StreamServer.shared.startPairing()
+        let link = StreamServer.pageURL + "/#pair=" + code
         var accessory: NSView?
-        if let code = Self.qrCode(for: url) {
-            let view = NSImageView(frame: NSRect(x: 0, y: 0, width: 220, height: 220))
-            view.image = code
+        if let image = Self.qrCode(for: link) {
+            let view = NSImageView(frame: NSRect(origin: .zero, size: image.size))
+            view.image = image
+            view.imageScaling = .scaleNone
             accessory = view
         }
-        FloatingAlert.show(title: "Scan with your iPhone or iPad", message: url, buttons: ["Done", "Copy Link"], accessory: accessory) { choice in
-            guard choice == 1 else { return }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(url, forType: .string)
+        let alert = FloatingAlert.show(title: "Scan with your iPhone or iPad", message: "", buttons: ["Done", "Copy Link"],
+                                       accessory: accessory) { [weak self] choice in
+            if self?.pairingWindow?.code == code { self?.pairingWindow = nil }
+            if choice == 1 {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(link, forType: .string)
+            }
+            StreamServer.shared.endPairing(code, keepForSeconds: choice == 1 ? 600 : 0)
         }
+        pairingWindow = (alert, code)
+    }
+
+    /// A device paired with this code: its window closes.
+    private func paired(_ code: String) {
+        if let open = pairingWindow, open.code == code {
+            open.alert.dismiss()
+            pairingWindow = nil
+        }
+        refresh()
     }
 
     /// Lip sync for video: on, or off. The first time, it installs its small audio driver (macOS asks for
     /// the Mac's password once, and the sound pauses for a few seconds while it loads).
     func setLipSync(_ on: Bool) {
-        guard on, !LipSyncOutput.isInstalled else {
-            engine.setLipSync(on)
+        guard on, !lipSyncInstalled else {
+            engine.async { self.engine.setLipSync(on) }
             return refresh()
         }
         FloatingAlert.show(title: "Turn on lip sync for video?",
@@ -461,7 +577,7 @@ final class AppModel: ObservableObject {
         FloatingAlert.show(title: "Uninstall SoundMaxxing?", message: Uninstaller.summary, buttons: ["Uninstall", "Cancel"],
                            icon: NSApp.applicationIconImage) { choice in
             guard choice == 0 else { return }
-            self.engine.prepareForQuit()
+            self.engine.onQueue { self.engine.prepareForQuit() }
             Uninstaller.run()
             exit(0)
         }
@@ -469,22 +585,13 @@ final class AppModel: ObservableObject {
 
     func forgetPages() {
         FloatingAlert.show(title: "Forget all iPhones and iPads?", message: "", buttons: ["Forget", "Cancel"]) { choice in
-            if choice == 0 { self.engine.forgetPages() }
+            if choice == 0 { self.engine.async { self.engine.forgetPages() } }
             self.refresh()
         }
     }
 
     func showProblem() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy") { NSWorkspace.shared.open(url) }
-    }
-
-    /// Like a Bluetooth pairing request: a new iPhone or iPad asks to play the Mac's sound.
-    private func askToPair(_ id: String, _ name: String) {
-        FloatingAlert.show(title: "“\(name)” wants to play", message: "", buttons: ["Allow", "Don't Allow"],
-                           icon: NSImage(systemSymbolName: Self.pageSymbol(name), accessibilityDescription: nil)) { choice in
-            if let problem = self.engine.answerPairing(id, allow: choice == 0) { self.notify("\(name) can't play yet", problem) }
-            self.refresh()
-        }
     }
 
     func quit() { NSApp.terminate(nil) }
@@ -542,14 +649,23 @@ final class AppModel: ObservableObject {
 
     func dismissBanner() { banner = nil }
 
-    private static func qrCode(for text: String) -> NSImage? {
+    /// A QR code at most `side` points wide, crisp on any screen: whole pixels per square, at 1x and 2x.
+    private static func qrCode(for text: String, side: CGFloat = 220) -> NSImage? {
         guard let filter = CIFilter(name: "CIQRCodeGenerator") else { return nil }
         filter.setValue(Data(text.utf8), forKey: "inputMessage")
         filter.setValue("M", forKey: "inputCorrectionLevel")
-        guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 8, y: 8)) else { return nil }
-        let representation = NSCIImageRep(ciImage: output)
-        let image = NSImage(size: representation.size)
-        image.addRepresentation(representation)
+        guard let code = filter.outputImage, code.extent.width > 0 else { return nil }
+        let perSquare = max(1, (side / code.extent.width).rounded(.down))
+        let size = NSSize(width: code.extent.width * perSquare, height: code.extent.height * perSquare)
+        let image = NSImage(size: size)
+        let context = CIContext()
+        for scale in [1.0, 2.0] {
+            let scaled = code.transformed(by: CGAffineTransform(scaleX: perSquare * scale, y: perSquare * scale))
+            guard let bitmap = context.createCGImage(scaled, from: scaled.extent) else { return nil }
+            let representation = NSBitmapImageRep(cgImage: bitmap)
+            representation.size = size
+            image.addRepresentation(representation)
+        }
         return image
     }
 
@@ -854,7 +970,7 @@ private struct OptionsView: View {
         }
         OptionRow(title: "Open at Login", checked: model.openAtLogin) { close(); model.setOpenAtLogin(!model.openAtLogin) }
         OptionRow(title: "Lip Sync for Video", checked: model.lipSyncOn) { close(); model.setLipSync(!model.lipSyncOn) }
-        if !Settings.allowedPages.isEmpty {
+        if model.hasPairedPages {
             OptionRow(title: "Forget iPhones and iPads…") { close(); model.forgetPages() }
         }
         Divider().padding(.horizontal, 8).padding(.vertical, 4)
@@ -991,8 +1107,9 @@ final class FloatingAlert: NSObject {
         super.init()
     }
 
+    @discardableResult
     static func show(title: String, message: String, buttons: [String], icon: NSImage? = nil, accessory: NSView? = nil,
-                     handler: @escaping (Int) -> Void) {
+                     handler: @escaping (Int) -> Void) -> FloatingAlert {
         let alert = FloatingAlert(handler)
         open.append(alert)
         let view = AlertView(icon: icon ?? NSApp.applicationIconImage, title: title, message: message, accessory: accessory,
@@ -1016,12 +1133,19 @@ final class FloatingAlert: NSObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak alert] in
             if let panel = alert?.panel, panel.isVisible { panel.makeKey() }
         }
+        return alert
     }
 
     private func choose(_ choice: Int) {
         panel.orderOut(nil)
         Self.open.removeAll { $0 === self }
         handler(choice)
+    }
+
+    /// Closes it without an answer (its handler isn't called).
+    func dismiss() {
+        panel.orderOut(nil)
+        Self.open.removeAll { $0 === self }
     }
 }
 

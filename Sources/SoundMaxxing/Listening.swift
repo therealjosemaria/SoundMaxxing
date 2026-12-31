@@ -165,13 +165,14 @@ extension MultiSpeaker {
     }
 
     /// Starts recording the microphone inside the capture and silences the music; `body` runs; then the
-    /// microphone is turned off again, whatever happens. Blocks: call it off the main thread.
+    /// microphone is turned off again, whatever happens. Blocks: call it on a background thread (not the
+    /// main queue, and not MultiSpeaker's: its steps run there).
     fileprivate func listening<T>(_ body: (TimedRing) throws -> T) throws -> T {
         guard let micUID = Microphone.uid() else { throw ListenError.noMicrophone }
         guard beginListening() else { throw ListenError.busy }
         defer { endListening() }
         do {
-            try onMain { try self.hushed { try self.engine.restartCapture(clockUID: micUID, withMicrophone: true) } }
+            try onQueue { try self.hushed { try self.engine.restartCapture(clockUID: micUID, withMicrophone: true) } }
         } catch {
             throw ListenError.audio(error.localizedDescription)
         }
@@ -202,23 +203,23 @@ extension MultiSpeaker {
     }
 
     private func beginListening() -> Bool {
-        onMain {
+        onQueue {
             guard !self.isListening else { return false }
             self.isListening = true
             self.engine.musicMuted = true
             self.pushPageSettings()
-            self.onListeningChanged?()
+            DispatchQueue.main.async { self.onListeningChanged?(true) }
             return true
         }
     }
 
     private func endListening() {
-        onMain {
+        onQueue {
             if let clock = self.captureClockForListening() { self.hushed { try? self.engine.restartCapture(clockUID: clock, withMicrophone: false) } }
             self.engine.musicMuted = false
             self.isListening = false
             self.pushPageSettings()
-            self.onListeningChanged?()
+            DispatchQueue.main.async { self.onListeningChanged?(false) }
         }
     }
 
@@ -227,15 +228,15 @@ extension MultiSpeaker {
     /// Lines up devices with the microphone: each one, and one reference, plays a quiet click 250 ms
     /// apart; the microphone hears when each arrives, and each device is corrected by how far it was from
     /// the reference. `ids` limits it to those devices (nil: everything playing). About a second.
-    /// Blocks: call it off the main thread. Returns a line per device.
+    /// Blocks: call it on a background thread. Returns a line per device.
     func listenSync(ids: [String]? = nil) throws -> [String] {
-        guard onMain({ self.isActive }) else { throw ListenError.notOn }
-        let all = onMain { self.playingTargets() }
+        guard onQueue({ self.isActive }) else { throw ListenError.notOn }
+        let all = onQueue { self.playingTargets() }
         guard all.count >= 2 else { throw ListenError.nothingToDo }
         let reference = all.first { ids == nil || !ids!.contains($0.id) } ?? all[0]
         let targets = all.filter { $0.id != reference.id && (ids == nil || ids!.contains($0.id)) }
         guard !targets.isEmpty else { throw ListenError.nothingToDo }
-        let hidden = onMain { self.currentHiddenMs() }
+        let hidden = onQueue { self.currentHiddenMs() }
 
         let found: [String: Double] = try listening { mic in
             var results: [String: Double] = [:]
@@ -260,14 +261,14 @@ extension MultiSpeaker {
             corrections[target.id] = late
             lines.append(String(format: "%@: %@", target.name, abs(late) < 2 ? "in time" : String(format: "moved %.0f ms %@", abs(late), late > 0 ? "earlier" : "later")))
         }
-        onMain { self.applyMeasured(corrections) }
+        onQueue { self.applyMeasured(corrections) }
         return lines
     }
 
     /// One round of clicks, `spacing` ms apart. Returns when each was heard relative to its plan (ms).
     private func clickRound(_ targets: [Target], mic: TimedRing, hidden: [String: Double],
                             spacing: Double, before: Double, after: Double, level: Double) throws -> [String: Double] {
-        let slowest = onMain { self.engine.outputs.values.map { $0.latencyTicks / HostTicks.perMs }.max() ?? 0 }
+        let slowest = onQueue { self.engine.outputs.values.map { $0.latencyTicks / HostTicks.perMs }.max() ?? 0 }
         let start = HostClock.nowMs + max(slowest, 120) + 150
         var plan: [(Target, Double)] = []
         for (slot, target) in targets.enumerated() {
@@ -277,7 +278,7 @@ extension MultiSpeaker {
             case .speaker(let uid, let output):
                 // Test sounds skip the software volume but not the speaker's own: make up for that, so the
                 // click is equally quiet in the room at any volume setting.
-                let own = onMain { self.ownVolumeDb(of: uid) }
+                let own = onQueue { self.ownVolumeDb(of: uid) }
                 let gain = min(0.5, level * pow(10, -own / 20))
                 output.schedule(TestSound(TestSound.chirp(rate: output.rate)), atMs: atMs, gain: Float(gain))
             case .page(let page):
@@ -300,23 +301,23 @@ extension MultiSpeaker {
 
     /// Plays soft pink noise on each playing device in turn, measures how loud each is at the Mac's
     /// microphone, and sets the sliders so they're equally loud there: it sounds like one room-filling
-    /// system, with no speaker standing out. Then checks once and fine-tunes. Blocks: call it off the
-    /// main thread. Returns a line per device.
+    /// system, with no speaker standing out. Then checks once and fine-tunes. Blocks: call it on a
+    /// background thread. Returns a line per device.
     func surroundBalance() throws -> [String] {
-        guard onMain({ self.isActive }) else { throw ListenError.notOn }
-        let targets = onMain { self.playingTargets() }
+        guard onQueue({ self.isActive }) else { throw ListenError.notOn }
+        let targets = onQueue { self.playingTargets() }
         guard targets.count >= 2 else { throw ListenError.nothingToDo }
-        let hidden = onMain { self.currentHiddenMs() }
+        let hidden = onQueue { self.currentHiddenMs() }
         let builtIn = Set(Audio.outputDevices().filter { $0.transport == kAudioDeviceTransportTypeBuiltIn }.map(\.uid))
-        let before = onMain { targets.map { self.musicDb(of: $0.id) } }
+        let before = onQueue { targets.map { self.musicDb(of: $0.id) } }
 
         return try listening { mic in
             // Each device's loudness with music at its slider (dB, comparable between devices).
             func measure() throws -> [String: Double] {
                 guard let rate = mic.currentRate else { throw ListenError.audio("the microphone didn't record") }
                 let room = mic.read(fromMs: HostClock.nowMs - 330, count: Int(0.3 * rate)).map { Loudness.bandDb($0, rate: rate) } ?? -120
-                let own = onMain { Dictionary(uniqueKeysWithValues: targets.map { ($0.id, self.ownVolumeDb(of: $0.id)) }) }
-                let slowest = onMain { self.engine.outputs.values.map { $0.latencyTicks / HostTicks.perMs }.max() ?? 0 }
+                let own = onQueue { Dictionary(uniqueKeysWithValues: targets.map { ($0.id, self.ownVolumeDb(of: $0.id)) }) }
+                let slowest = onQueue { self.engine.outputs.values.map { $0.latencyTicks / HostTicks.perMs }.max() ?? 0 }
                 let start = HostClock.nowMs + max(slowest, 120) + 200
                 var plan: [(Target, Double, Double)] = []
                 for (slot, target) in targets.enumerated() {
@@ -341,7 +342,7 @@ extension MultiSpeaker {
                     guard let samples = mic.read(fromMs: atMs + 120, count: Int(0.4 * rate)) else { continue }
                     let measured = Loudness.bandDb(samples, rate: rate)
                     guard measured > room + 8 else { continue }
-                    let music = onMain { self.musicDb(of: target.id) }
+                    let music = onQueue { self.musicDb(of: target.id) }
                     var loudness = 10 * log10(max(pow(10, measured / 10) - pow(10, room / 10), 1e-30))
                     loudness += -applied + (music.isFinite ? music : -MultiSpeaker.trimRangeDb)
                     // The Mac's own speakers are a hand's width from its microphone but about half a metre
@@ -364,7 +365,7 @@ extension MultiSpeaker {
                 // Everyone matches the quietest device, unless it's far quieter than the rest: then it stays
                 // at full and the others meet 12 dB below the middle one.
                 let goal = max(values.first!, values[values.count / 2] - 12)
-                onMain {
+                onQueue {
                     for (id, loudness) in heard {
                         let music = self.musicDb(of: id)
                         self.setMusicDb(id, (music.isFinite ? music : -MultiSpeaker.trimRangeDb) + (goal - loudness))
@@ -372,7 +373,7 @@ extension MultiSpeaker {
                     self.applyGainsNow()
                 }
             }
-            return onMain {
+            return onQueue {
                 targets.enumerated().map { index, target in
                     if unheard.contains(target.name) { return "\(target.name): couldn't hear it" }
                     let change = self.musicDb(of: target.id) - before[index]
@@ -384,8 +385,3 @@ extension MultiSpeaker {
     }
 }
 
-/// Runs `body` on the main queue (directly if already there) and returns its result.
-func onMain<T>(_ body: () throws -> T) rethrows -> T {
-    if Thread.isMainThread { return try body() }
-    return try DispatchQueue.main.sync(execute: body)
-}

@@ -23,12 +23,14 @@
   #button[data-look="wait"], #button[data-look="no"] { background: var(--idle); box-shadow: none; }
   #button svg { width: 3.2rem; height: 3.2rem; }
   #button[data-look="wait"] svg { animation: pulse 1.4s ease-in-out infinite; }
+  #hint { font-size: .95rem; opacity: .6; max-width: 17rem; text-align: center; line-height: 1.4; text-wrap: balance; }
   @keyframes pulse { 50% { opacity: .3; } }
 </style>
 </head>
 <body>
 <div id="name"></div>
 <button id="button" aria-label="Start"><svg id="icon" viewBox="0 0 24 24" aria-hidden="true"></svg></button>
+<div id="hint" hidden>On your Mac, click + and scan the code.</div>
 <script>
 "use strict";
 const SOCKET_PORT = __SOCKET_PORT__;
@@ -45,8 +47,90 @@ function randomId() {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 // "speakersync.id": saved by versions from before the rename, so a device keeps its name and pairing.
-const deviceId = (store && (store.getItem("soundmaxxing.id") || store.getItem("speakersync.id"))) || randomId();
+const savedId = store && (store.getItem("soundmaxxing.id") || store.getItem("speakersync.id"));
+const deviceId = savedId || randomId();
 if (store) store.setItem("soundmaxxing.id", deviceId);
+
+// Pairing (see Pairing.swift on the Mac). The Mac's QR code opens this page with a one-time code after
+// the "#", which browsers never send over the network. The page proves it has the code, and both sides
+// work out this device's key from it; every later connection proves the key. Neither crosses the network.
+// The code stays in this tab until it's used, and leaves the address so it isn't bookmarked or shared.
+let deviceKey = (store && store.getItem("soundmaxxing.key")) || null;
+let pairCode = null;
+function readPairCode() {
+  const found = /(?:^#|&)pair=([A-Za-z0-9_-]{16,64})/.exec(location.hash);
+  if (!found) return false;
+  pairCode = found[1];
+  try { sessionStorage.setItem("soundmaxxing.pair", pairCode); } catch (e) {}
+  try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
+  return true;
+}
+if (!readPairCode()) { try { pairCode = sessionStorage.getItem("soundmaxxing.pair"); } catch (e) {} }
+// A device with no key and no code can't play yet: it says how to pair.
+let unpaired = !deviceKey && !pairCode, pairing = false;
+function forgetPairCode() {
+  pairCode = null;
+  try { sessionStorage.removeItem("soundmaxxing.pair"); } catch (e) {}
+}
+function forgetKey() {
+  // Only this key: another tab may have paired this device again meanwhile.
+  if (store && store.getItem("soundmaxxing.key") === deviceKey) store.removeItem("soundmaxxing.key");
+  deviceKey = null;
+  unpaired = true;
+  enabled = false;
+  resetPlayback();
+}
+
+// SHA-256 and HMAC-SHA256 for the proofs (crypto.subtle needs HTTPS; this page comes over plain local HTTP).
+const SHA_K = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2]);
+function sha256(bytes) {
+  const padded = new Uint8Array(((bytes.length + 72) >> 6) << 6);
+  padded.set(bytes);
+  padded[bytes.length] = 0x80;
+  const view = new DataView(padded.buffer);
+  view.setUint32(padded.length - 8, Math.floor(bytes.length / 0x20000000));
+  view.setUint32(padded.length - 4, (bytes.length * 8) >>> 0);
+  const h = new Uint32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
+  const w = new Uint32Array(64);
+  const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+  for (let offset = 0; offset < padded.length; offset += 64) {
+    for (let i = 0; i < 16; i++) w[i] = view.getUint32(offset + i * 4);
+    for (let i = 16; i < 64; i++) {
+      const a = w[i - 15], b = w[i - 2];
+      w[i] = w[i - 16] + (rotr(a, 7) ^ rotr(a, 18) ^ (a >>> 3)) + w[i - 7] + (rotr(b, 17) ^ rotr(b, 19) ^ (b >>> 10));
+    }
+    let a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], k = h[7];
+    for (let i = 0; i < 64; i++) {
+      const t1 = (k + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + SHA_K[i] + w[i]) | 0;
+      const t2 = ((rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+      k = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+    }
+    h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g; h[7] += k;
+  }
+  const out = new Uint8Array(32);
+  const outView = new DataView(out.buffer);
+  for (let i = 0; i < 8; i++) outView.setUint32(i * 4, h[i]);
+  return out;
+}
+function hmac(key, message) {
+  const encoder = new TextEncoder();
+  let keyBytes = encoder.encode(key);
+  if (keyBytes.length > 64) keyBytes = sha256(keyBytes);
+  const text = encoder.encode(message);
+  const inner = new Uint8Array(64 + text.length), outer = new Uint8Array(96);
+  for (let i = 0; i < 64; i++) { inner[i] = (keyBytes[i] || 0) ^ 0x36; outer[i] = (keyBytes[i] || 0) ^ 0x5c; }
+  inner.set(text, 64);
+  outer.set(sha256(inner), 64);
+  return Array.from(sha256(outer), (b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 // What kind of device this is; the Mac names it ("iPad 1", "iPhone 2") and can rename it.
 function deviceKind() {
@@ -338,6 +422,59 @@ function stopBulk() {
 }
 
 // --- Connection -------------------------------------------------------------------
+// SoundMaxxing was updated: load the new page (once per version, so it can't loop). Returns true if it does.
+function reloadFor(version) {
+  if (!version || version === PAGE_VERSION) return false;
+  let tried = null;
+  try { tried = sessionStorage.getItem("soundmaxxing.reloadedFor"); } catch (e) {}
+  if (tried === version) return false;
+  try { sessionStorage.setItem("soundmaxxing.reloadedFor", version); } catch (e) {}
+  location.reload();
+  return true;
+}
+// Pairs with the code from the Mac's QR code, on a connection of its own, as soon as the page opens.
+function pair(attempt = 0) {
+  if (!pairCode) return;
+  pairing = true;
+  showState();
+  const ws = new WebSocket(`ws://${location.hostname}:${SOCKET_PORT}`);
+  let nonce = null, done = false;
+  const finish = (paired) => {
+    done = true;
+    pairing = false;
+    forgetPairCode();
+    if (!paired && !deviceKey) unpaired = true;
+    showState();
+    try { ws.close(); } catch (e) {}
+  };
+  ws.onmessage = (event) => {
+    if (typeof event.data !== "string" || done) return;
+    const message = JSON.parse(event.data);
+    if (message.type === "challenge") {
+      if (reloadFor(message.version)) return;
+      nonce = message.nonce;
+      ws.send(JSON.stringify({ type: "pair", id: deviceId, kind: deviceKind(), proof: hmac(pairCode, `pair:${nonce}:${deviceId}`) }));
+    } else if (message.type === "paired") {
+      deviceKey = hmac(pairCode, `key:${nonce}:${deviceId}`);
+      if (store) store.setItem("soundmaxxing.key", deviceKey);
+      unpaired = false;
+      if (typeof message.name === "string") { deviceName = message.name; $("name").textContent = deviceName; }
+      finish(true);
+      if (started) connect();  // it was playing before it was forgotten: carry on
+      else if (params.get("autostart") === "1") start();
+    } else if (message.type === "unpaired") {
+      finish(false);
+    } else if (message.type === "refused") {
+      refusedReason = message.reason || "refused";
+      finish(false);
+    }
+  };
+  ws.onclose = () => {
+    if (done) return;
+    // The connection didn't get through (the Wi-Fi was joining, say): try again a few times.
+    if (attempt < 3) { pairing = false; setTimeout(() => pair(attempt + 1), 1500); } else finish(false);
+  };
+}
 function send(message) {
   if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
 }
@@ -345,7 +482,7 @@ function send(message) {
 // reconnect can be pending: otherwise two connections replace each other forever.
 let reconnectTimer = null, replaced = false;
 function scheduleReconnect(delay) {
-  if (reconnectTimer || refusedReason || replaced) return;
+  if (reconnectTimer || refusedReason || replaced || unpaired) return;
   reconnectTimer = setTimeout(() => { reconnectTimer = null; connect(); }, delay);
 }
 // Sync All Speakers on the Mac: lock onto its clock again from fresh round trips, measure this
@@ -358,7 +495,7 @@ function resync() {
   for (let i = 0; i < 10; i++) setTimeout(ping, i * 100);
 }
 function connect() {
-  if (refusedReason || replaced) return;
+  if (refusedReason || replaced || unpaired) return;
   if (socket && (socket.readyState === WebSocket.CONNECTING || socket.readyState === WebSocket.OPEN)) return;
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
   const ws = new WebSocket(`ws://${location.hostname}:${SOCKET_PORT}`);
@@ -367,28 +504,27 @@ function connect() {
   showState();
   ws.onopen = () => {
     if (ws !== socket) return ws.close();
-    // start: true asks the Mac to add this device (right after Start was tapped). A plain reconnect doesn't.
-    ws.send(JSON.stringify({ type: "hello", id: deviceId, kind: deviceKind(), rate: ctx ? ctx.sampleRate : 48000, proto: 2, start: freshStart }));
-    freshStart = false;
-    for (let i = 0; i < 10; i++) setTimeout(ping, i * 100);
-    showState();
+    showState();  // the Mac speaks first, with a challenge
   };
   ws.onmessage = (event) => {
     if (ws !== socket) return;
     if (typeof event.data !== "string") return onAudio(event.data);
     const message = JSON.parse(event.data);
     if (message.type === "pong") onPong(message);
-    else if (message.type === "config") {
-      // SoundMaxxing was updated: load the new page (once per version, so it can't loop).
-      if (message.version && message.version !== PAGE_VERSION) {
-        let tried = null;
-        try { tried = sessionStorage.getItem("soundmaxxing.reloadedFor"); } catch (e) {}
-        if (tried !== message.version) {
-          try { sessionStorage.setItem("soundmaxxing.reloadedFor", message.version); } catch (e) {}
-          location.reload();
-          return;
-        }
-      }
+    else if (message.type === "challenge") {
+      if (reloadFor(message.version)) return;
+      deviceKey = (store && store.getItem("soundmaxxing.key")) || deviceKey;  // another tab may have paired it again
+      // start: true asks the Mac to add this device (right after Start was tapped). A plain reconnect doesn't.
+      ws.send(JSON.stringify({ type: "hello", id: deviceId, kind: deviceKind(), rate: ctx ? ctx.sampleRate : 48000, proto: 3,
+        start: freshStart, proof: deviceKey ? hmac(deviceKey, `hello:${message.nonce}:${deviceId}`) : undefined }));
+      freshStart = false;
+      for (let i = 0; i < 10; i++) setTimeout(ping, i * 100);
+      showState();
+    } else if (message.type === "unpaired") {
+      forgetKey();
+      showState();
+    } else if (message.type === "config") {
+      if (reloadFor(message.version)) return;
       delayMs = message.delayMs;
       enabled = message.enabled;
       if (typeof message.name === "string" && message.name !== deviceName) { deviceName = message.name; $("name").textContent = deviceName; }
@@ -418,14 +554,15 @@ function connect() {
 }
 
 // --- The button -------------------------------------------------------------------
-// One button that shows what's happening: play (start), stop, waiting (connecting or asking the Mac),
-// resume (iOS paused the sound, e.g. for a call), or not available.
+// One button that shows what's happening: play (start), stop, waiting (connecting or pairing), resume
+// (iOS paused the sound, e.g. for a call), not paired yet (a QR code, with a line on how), or not available.
 const ICONS = {
   play: '<path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.6-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z" fill="currentColor"/>',
   stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2.2" fill="currentColor"/>',
   wait: '<circle cx="6" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="18" cy="12" r="1.8" fill="currentColor"/>',
   resume: '<path d="M12 5a7 7 0 1 1-6.32 4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M4.5 4.5v5h5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
   no: '<path d="M7 7l10 10M17 7L7 17" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>',
+  scan: '<path d="M4.5 4.5h5v5h-5zM14.5 4.5h5v5h-5zM4.5 14.5h5v5h-5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M14 14h2.5v2.5H14zM17.5 17.5H20V20h-2.5zM14 17.5h2.5V20H14zM17.5 14H20v2.5h-2.5z" fill="currentColor"/>',
 };
 let buttonAction = null, shown = "";
 function setButton(look, icon, label, action) {
@@ -439,14 +576,15 @@ function setButton(look, icon, label, action) {
   $("icon").innerHTML = ICONS[icon];
 }
 function showState() {
+  $("hint").hidden = !unpaired || pairing;
+  if (pairing) return setButton("wait", "wait", "Pairing", null);
+  if (unpaired) return setButton("no", "scan", "Not paired", null);
   if (!started) return setButton("start", "play", "Start", start);
   if (refusedReason) return setButton("no", "no", "Not available", null);
   if (replaced) return setButton("start", "play", "Play here", () => { replaced = false; connect(); });
   if (!socket || socket.readyState !== WebSocket.OPEN) return setButton("wait", "wait", "Connecting", null);
   if (ctx && ctx.state !== "running") return setButton("resume", "resume", "Resume", resume);
   switch (pageState) {
-    case "waiting": return setButton("wait", "wait", "Waiting for the Mac", null);
-    case "denied": return setButton("no", "no", "Ask again", join);
     case "full": return setButton("no", "no", "Wi-Fi is busy", join);
     case "on": return setButton("stop", "stop", "Stop", leave);
     default: return setButton("start", "play", "Play", join);
@@ -514,7 +652,7 @@ function silentWavURL() {
 }
 
 async function start() {
-  if (started) return;
+  if (started || unpaired) return;
   started = true;
   setButton("wait", "wait", "Connecting", null);
   const AudioContextClass = window.AudioContext || window.webkitAudioContext;
@@ -550,7 +688,10 @@ document.addEventListener("visibilitychange", () => {
   showState();
 });
 showState();
-if (params.get("autostart") === "1") start();
+pair();
+// A code scanned while this page is already open (only the part after "#" changes, so it doesn't reload).
+window.addEventListener("hashchange", () => { if (readPairCode()) pair(); });
+if (params.get("autostart") === "1" && !pairCode) start();
 </script>
 </body>
 </html>

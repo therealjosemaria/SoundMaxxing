@@ -15,7 +15,7 @@ enum CLI {
       connect <speaker>       connect a paired Bluetooth speaker
       pages                   show iPhones and iPads with the player page open
       tick-page <name> [off]  tick (or untick) an iPhone or iPad
-      url                     show the address to open on an iPhone or iPad
+      url                     a link that adds an iPhone or iPad (works once, for 10 minutes)
       reset-timing            forget timing corrections; every device uses automatic timing
       lipsync install | on | off  lip sync for video (install adds its small audio driver once)
       uninstall               remove SoundMaxxing: the app, its driver, Dock icon, settings and permissions
@@ -104,7 +104,7 @@ enum CLI {
         case "pages":
             guard let status = callApp("/api/status") else { return fail("Open the SoundMaxxing app first.") }
             let pages = status["pages"] as? [[String: Any]] ?? []
-            if pages.isEmpty { print("No iPhone or iPad connected. Open \(status["url"] as? String ?? "") on one.") }
+            if pages.isEmpty { print("No iPhone or iPad connected. To add one, click + in the panel, or run: SoundMaxxing url") }
             for page in pages {
                 let stats = page["stats"] as? [String: Double] ?? [:]
                 print(String(format: "[%@] %@ (%@)  Wi‑Fi %.0f ms, timing error %.1f ms, late chunks %.0f",
@@ -118,7 +118,9 @@ enum CLI {
             guard reply["ok"] as? Bool == true else { return fail(reply["error"] as? String ?? "No page matches \"\(name)\".") }
             print("\(on ? "Ticked" : "Unticked") \(reply["name"] as? String ?? name).")
         case "url":
-            print(StreamServer.pageURL)
+            // A pairing link from the app: opening it on an iPhone or iPad pairs it, like scanning the code.
+            guard let reply = callApp("/api/pairlink"), let url = reply["url"] as? String else { return fail("Open the SoundMaxxing app first.") }
+            print(url)
         case "reset-timing":
             guard callApp("/api/reset") != nil else { return fail("Open the SoundMaxxing app first.") }
             print("Timing reset: every speaker, iPhone and iPad uses automatic timing.")

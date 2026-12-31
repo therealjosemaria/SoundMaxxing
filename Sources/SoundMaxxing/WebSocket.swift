@@ -432,11 +432,26 @@ final class WebSocketConnection {
             writeRaw(Data("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8))
             return close()
         }
+        // Only SoundMaxxing's own page: it connects to the host it was loaded from, and a browser always
+        // says which page is connecting. A page from another site, open on a phone, is turned away.
+        if let origin = headers["origin"], !Self.sameHost(origin: origin, host: headers["host"] ?? "") {
+            writeRaw(Data("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8))
+            return close()
+        }
         let accept = Data(Insecure.SHA1.hash(data: Data((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").utf8))).base64EncodedString()
         writeRaw(Data("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: \(accept)\r\n\r\n".utf8))
         isOpen = true
         handshakeTimeout?.cancel()
         onOpen?()
+    }
+
+    /// Whether an Origin header ("http://192.168.1.20:8770") names the same host as a Host header
+    /// ("192.168.1.20:8771").
+    static func sameHost(origin: String, host: String) -> Bool {
+        guard let originHost = URLComponents(string: origin)?.host?.lowercased(), !originHost.isEmpty,
+              let requestHost = URLComponents(string: "http://" + host)?.host?.lowercased() else { return false }
+        func bare(_ host: String) -> String { host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")) }
+        return bare(originHost) == bare(requestHost)
     }
 
     private func writeRaw(_ data: Data) {

@@ -18,8 +18,11 @@ struct WebSpeaker {
 ///
 /// Port 8770 serves the page (and, to this Mac only, a small JSON API); port 8771 is the WebSocket
 /// (`WebSocketServer`, with priority marking). Audio messages are described in `PageAudio`. Text messages
-/// are JSON: hello, ping, stats, join and leave from the page; pong, config, resync, replaced and refused
-/// from the Mac. Binary messages whose first byte is 0 are filler for the Wi‑Fi test; pages ignore them.
+/// are JSON. The Mac starts each connection with a challenge; the page answers with hello (a paired
+/// device, with its proof; see `Pairing`) or pair (a new device, with the code it scanned). Only after a
+/// hello that checks out does anything else count: ping, stats, join and leave from the page; pong,
+/// config, resync, replaced and refused from the Mac. A connection that proves nothing hears "unpaired"
+/// and is closed. Binary messages whose first byte is 0 are filler for the Wi‑Fi test; pages ignore them.
 final class StreamServer {
     static let shared = StreamServer()
     static let pagePort: UInt16 = 8770 + TestOptions.portOffset
@@ -29,7 +32,7 @@ final class StreamServer {
     private static let maxPeers = 64
 
     /// What one page should do: how far behind capture to play, whether it plays, and a state word
-    /// for its screen ("on", "off", "paused", "waiting" or "denied").
+    /// for its screen ("on", "off", "paused" or "full").
     struct PageConfig {
         var delayMs: Double
         var enabled: Bool
@@ -37,16 +40,20 @@ final class StreamServer {
         var volume: Double = 1
     }
 
-    /// Called on the main queue when a page connects or disconnects.
+    /// The queue the callbacks below run on (MultiSpeaker's own; see `MultiSpeaker.queue`). Set it before `start`.
+    var callbackQueue: DispatchQueue = .main
+    /// Called on `callbackQueue` when a page connects or disconnects.
     var onChange: (() -> Void)?
     /// Names a page from its ID and kind ("iPad"). Called on the server's queue; must be thread-safe.
     var nameForPage: ((String, String) -> String)?
-    /// Called on the main queue when a page asks to play: (id, name, explicit). `explicit` is true when
-    /// the person pressed Play on the page, false when the page has just started or reconnected.
+    /// Called on `callbackQueue` when a paired page asks to play: (id, name, explicit). `explicit` is true
+    /// when the person pressed Play on the page, false when the page has just started.
     var onJoinRequest: ((String, String, Bool) -> Void)?
-    /// Called on the main queue when a page's Stop button was pressed.
+    /// Called on `callbackQueue` when a page's Stop button was pressed.
     var onLeave: ((String) -> Void)?
-    /// Handles `/api/...` requests from this Mac: (path, query, reply(status, json)). Called on the main queue.
+    /// Called on `callbackQueue` when a new device has paired: (id, name, the code it used).
+    var onPaired: ((String, String, String) -> Void)?
+    /// Handles `/api/...` requests from this Mac: (path, query, reply(status, json)). Called on `callbackQueue`.
     var apiHandler: ((String, [String: String], @escaping (Int, String) -> Void) -> Void)?
     private(set) var startError: String?
     /// A priority test is running (until this host time, ms): `/bulk` serves filler downloads, and
@@ -67,7 +74,9 @@ final class StreamServer {
     private var probe: (id: String, filler: Data)?
     private var probeStats = ProbeStats()
     private var configs: [String: PageConfig] = [:]
-    private var fallback = PageConfig(delayMs: 200, enabled: false, state: "waiting")
+    /// Codes that pair a device, each until a host time in ms (infinity: until `endPairing`).
+    private var pairingCodes: [String: Double] = [:]
+    private var fallback = PageConfig(delayMs: 200, enabled: false, state: "off")
     private let pageTemplate: String = {
         guard let url = Bundle.main.url(forResource: "player", withExtension: "html"),
               let html = try? String(contentsOf: url, encoding: .utf8) else { return "SoundMaxxing page is missing." }
@@ -134,6 +143,33 @@ final class StreamServer {
             self.configs = configs
             self.fallback = fallback
             self.peers.values.forEach(self.sendConfig)
+        }
+    }
+
+    /// A new code that pairs one device: until `endPairing`, or for `seconds`.
+    func startPairing(seconds: Double? = nil) -> String {
+        let code = Pairing.newCode()
+        queue.sync { pairingCodes[code] = seconds.map { HostClock.nowMs + $0 * 1000 } ?? .infinity }
+        return code
+    }
+
+    /// The code's window closed: it stops working, or after `keepForSeconds` (Copy Link).
+    func endPairing(_ code: String, keepForSeconds: Double = 0) {
+        queue.async {
+            guard self.pairingCodes[code] != nil else { return }
+            self.pairingCodes[code] = keepForSeconds > 0 ? HostClock.nowMs + keepForSeconds * 1000 : nil
+        }
+    }
+
+    /// Disconnects every device that isn't paired any more (after Forget); each one's page says so.
+    func dropUnpaired() {
+        queue.async {
+            for peer in self.peers.values {
+                guard let id = peer.id, PairedPages.key(for: id) == nil else { continue }
+                peer.id = nil
+                self.refuse(peer)
+            }
+            self.notifyChange()
         }
     }
 
@@ -354,17 +390,37 @@ final class StreamServer {
             reply(200, "text/html; charset=utf-8", page)
         } else if path.hasPrefix("/api/") {
             // Only this Mac, and only callers that set our header: a web page can't add custom headers to
-            // a cross-site request without a CORS preflight, which we never approve.
+            // a cross-site request without a CORS preflight, which we never approve. And only when the
+            // request names this Mac itself (127.0.0.1, localhost): a site that points its own name at
+            // 127.0.0.1 (DNS rebinding) can send our header, but not this Host.
             let marked = head.lowercased().contains("\r\nx-soundmaxxing: 1")
-            guard NetAddress.isLoopback(connection.endpoint), marked, let api = apiHandler else {
+            guard NetAddress.isLoopback(connection.endpoint), marked, Self.namesThisMac(head), let api = apiHandler else {
                 return reply(403, "text/plain", "forbidden")
             }
-            DispatchQueue.main.async {
+            // Endpoints for measurements and screenshots, only when SoundMaxxing runs for a test.
+            guard TestOptions.testAPI || !Self.testEndpoints.contains(path) else { return reply(404, "text/plain", "not found") }
+            callbackQueue.async {
                 api(path, query) { status, json in self.queue.async { reply(status, "application/json", json) } }
             }
         } else {
             reply(404, "text/plain", "not found")
         }
+    }
+
+    /// Local API endpoints that are only there with `SOUNDMAXXING_TEST_API` (see `TestOptions`).
+    static let testEndpoints: Set<String> = ["/api/bulk", "/api/bulkstop", "/api/priority", "/api/capturefind", "/api/showpanel"]
+
+    /// Whether a request's Host header is this Mac's loopback address or localhost.
+    static func namesThisMac(_ head: String) -> Bool {
+        guard let line = head.components(separatedBy: "\r\n").first(where: { $0.lowercased().hasPrefix("host:") }) else { return false }
+        var host = line.dropFirst(5).trimmingCharacters(in: .whitespaces).lowercased()
+        if host.hasPrefix("[") {
+            guard let end = host.firstIndex(of: "]") else { return false }
+            host = String(host[host.index(after: host.startIndex)..<end])
+        } else if let colon = host.firstIndex(of: ":") {
+            host = String(host[..<colon])
+        }
+        return host == "127.0.0.1" || host == "localhost" || host == "::1"
     }
 
     // MARK: - Players (WebSocket)
@@ -385,59 +441,99 @@ final class StreamServer {
             return
         }
         peers[key] = peer
+        connection.onOpen = { [weak self] in
+            guard let self else { return }
+            self.send(["type": "challenge", "nonce": peer.nonce, "version": self.pageVersion], to: peer)
+        }
         connection.onText = { [weak self] data in
             guard let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
             self?.handle(message, from: peer)
         }
+        // A connection that hasn't proved it's a paired device (or paired) within 15 seconds is closed.
+        queue.asyncAfter(deadline: .now() + 15) { [weak peer] in
+            if let peer, peer.id == nil { peer.connection.close() }
+        }
     }
 
     private func handle(_ message: [String: Any], from peer: Peer) {
-        switch message["type"] as? String {
+        let type = message["type"] as? String
+        // Until it has proved it's a paired device, a connection can only do that, or pair.
+        guard peer.id != nil || type == "hello" || type == "pair" else { return }
+        switch type {
         case "hello":
-            guard let id = message["id"] as? String, !id.isEmpty else { return }
-            let cleanID = String(id.prefix(64))
+            guard peer.id == nil, let sent = message["id"] as? String, !sent.isEmpty else { return }
+            let id = String(sent.prefix(64))
+            guard (message["proto"] as? Int ?? 1) >= 3 else {
+                // A page from an earlier version: it loads the new page as soon as it sees the version.
+                return send(["type": "config", "delayMs": 200, "enabled": false, "state": "off", "volume": 0,
+                             "version": pageVersion, "name": ""], to: peer)
+            }
+            guard let key = PairedPages.key(for: id),
+                  Pairing.verify(message["proof"], key: key, Pairing.helloMessage(nonce: peer.nonce, id: id)) else { return refuse(peer) }
             // A reloaded page reconnects with the same ID: drop the old connection, telling it why, so a
             // page still open elsewhere doesn't reconnect and push this one out in turn.
-            for (key, other) in peers where other !== peer && other.id == cleanID {
+            for (key, other) in peers where other !== peer && other.id == id {
                 send(["type": "replaced"], to: other)
                 let stale = other.connection
                 queue.asyncAfter(deadline: .now() + 0.3) { stale.close() }
                 peers[key] = nil
             }
-            peer.id = cleanID
-            peer.proto = message["proto"] as? Int ?? 1
+            peer.id = id
+            peer.proto = message["proto"] as? Int ?? 3
             if let rate = message["rate"] as? Double, rate >= 8000, rate <= 192_000 { peer.rate = rate.rounded() }
-            if let sent = message["kind"] as? String {
-                let kind = ["iPad", "iPhone", "Android", "Browser"].contains(sent) ? sent : "Browser"
-                peer.kind = kind
-                peer.name = nameForPage?(cleanID, kind) ?? kind
-            } else {
-                // A page from an earlier version: it reloads itself as soon as it gets its config, and
-                // is named then (it doesn't say what kind of device it is).
-                peer.name = "Device"
-            }
+            peer.kind = Self.kind(message["kind"])
+            peer.name = nameForPage?(id, peer.kind) ?? peer.kind
             sendConfig(to: peer)
             notifyChange()
             // A page that has just been started asks to play; a page that merely reconnected doesn't.
             if message["start"] as? Bool == true {
                 let pageName = peer.name
-                DispatchQueue.main.async { self.onJoinRequest?(cleanID, pageName, false) }
+                callbackQueue.async { self.onJoinRequest?(id, pageName, false) }
             }
+        case "pair":
+            // A new device with the code it scanned. The code works once.
+            guard peer.id == nil, let sent = message["id"] as? String, !sent.isEmpty else { return }
+            let id = String(sent.prefix(64))
+            let now = HostClock.nowMs
+            pairingCodes = pairingCodes.filter { $0.value > now }
+            guard let code = pairingCodes.keys.first(where: {
+                Pairing.verify(message["proof"], key: $0, Pairing.pairMessage(nonce: peer.nonce, id: id))
+            }) else { return refuse(peer) }
+            pairingCodes[code] = nil
+            PairedPages.store(Pairing.hmac(key: code, Pairing.keyMessage(nonce: peer.nonce, id: id)), for: id)
+            let kind = Self.kind(message["kind"])
+            let name = nameForPage?(id, kind) ?? kind
+            send(["type": "paired", "name": name], to: peer)
+            log("paired \(name) (\(peer.address))")
+            callbackQueue.async { self.onPaired?(id, name, code) }
         case "join":
             guard let id = peer.id else { return }
             let pageName = peer.name
-            DispatchQueue.main.async { self.onJoinRequest?(id, pageName, true) }
+            callbackQueue.async { self.onJoinRequest?(id, pageName, true) }
         case "leave":
             guard let id = peer.id else { return }
-            DispatchQueue.main.async { self.onLeave?(id) }
+            callbackQueue.async { self.onLeave?(id) }
         case "ping":
             send(["type": "pong", "t0": message["t0"] as? Double ?? 0, "mac": HostClock.nowMs], to: peer)
         case "stats":
-            peer.stats = message.compactMapValues { $0 as? Double }
+            // Numbers only, and only finite ones (a page decides what it sends).
+            peer.stats = message.compactMapValues { ($0 as? Double).flatMap { $0.isFinite ? $0 : nil } }
             peer.lastStatsMs = HostClock.nowMs
         default:
             break
         }
+    }
+
+    /// Tells a page it isn't paired (its page then asks for the Mac's code), and closes its connection.
+    private func refuse(_ peer: Peer) {
+        send(["type": "unpaired"], to: peer)
+        let connection = peer.connection
+        queue.asyncAfter(deadline: .now() + 1) { connection.close() }
+    }
+
+    private static func kind(_ sent: Any?) -> String {
+        let kind = sent as? String ?? "Browser"
+        return ["iPad", "iPhone", "Android", "Browser"].contains(kind) ? kind : "Browser"
     }
 
     private func drop(_ key: ObjectIdentifier) {
@@ -455,7 +551,7 @@ final class StreamServer {
     }
 
     private func notifyChange() {
-        DispatchQueue.main.async { self.onChange?() }
+        callbackQueue.async { self.onChange?() }
     }
 
     private func receivesAudio(_ peer: Peer) -> Bool {
@@ -478,6 +574,9 @@ final class StreamServer {
 
 private final class Peer {
     let connection: WebSocketConnection
+    /// This connection's challenge (see `Pairing`).
+    let nonce = Pairing.newNonce()
+    /// The device's ID, once it has proved it's a paired device; nil until then.
     var id: String?
     var name = "Device"
     var kind = "Browser"

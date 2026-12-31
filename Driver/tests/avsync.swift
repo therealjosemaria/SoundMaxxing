@@ -3,6 +3,7 @@
 // Plays silence with a quiet chirp at media time 1.0 s on the Mac's output. The synchronizer says when
 // media time 1.0 is presented (when the picture for 1.0 s would show); SoundMaxxing says when it captured
 // the chirp, and it's heard one shared delay after that. Error = heard - shown (+ = sound late).
+// Needs SoundMaxxing started with SOUNDMAXXING_TEST_API=1, for /api/capturefind (see TestOptions.swift).
 import AVFoundation
 import CoreMedia
 import Foundation

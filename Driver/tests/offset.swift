@@ -2,6 +2,7 @@
 // Plays a quiet chirp to "SoundMaxxing" from an IO proc (like any app), notes when that app was told the
 // chirp is due at the output (its output timestamp), and asks SoundMaxxing when it captured it.
 // offset = captured - due. Apps are then told latency = shared delay + offset.
+// Needs SoundMaxxing started with SOUNDMAXXING_TEST_API=1, for /api/capturefind (see TestOptions.swift).
 import CoreAudio
 import Foundation
 

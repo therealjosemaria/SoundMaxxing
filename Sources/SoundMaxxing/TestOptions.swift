@@ -20,8 +20,12 @@ import Foundation
 /// - `SOUNDMAXXING_DEMO=panel|syncing|microphone` (add `-light` or `-dark`): show the panel with example
 ///   devices, for the README's pictures. Touches no sound device and connects nothing; prints the window
 ///   numbers.
+/// - `SOUNDMAXXING_TEST_API=1`: the local API's endpoints for measurements and screenshots (`/api/bulk`,
+///   `/api/bulkstop`, `/api/priority`, `/api/capturefind`, `/api/showpanel`), used by the load test and by
+///   `Driver/tests`.
 enum TestOptions {
     static let muted = ProcessInfo.processInfo.environment["SOUNDMAXXING_MUTE"] != nil
+    static let testAPI = ProcessInfo.processInfo.environment["SOUNDMAXXING_TEST_API"] != nil
     static let networkKey = ProcessInfo.processInfo.environment["SOUNDMAXXING_NETWORK_KEY"].flatMap { $0.isEmpty ? nil : $0 }
     /// `SOUNDMAXXING_PORT_OFFSET=<n>`: serve on 8770+n and 8771+n, so a test can run next to the real app.
     static let portOffset = UInt16(ProcessInfo.processInfo.environment["SOUNDMAXXING_PORT_OFFSET"] ?? "") ?? 0

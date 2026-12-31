@@ -244,10 +244,12 @@ Nothing is recorded or sent anywhere; the sound sent to iPhones and iPads stays 
 ### iPhones and iPads
 
 1. Connect it to the same Wi‑Fi as the Mac.
-2. In the panel, click **+** and scan the code with its camera.
-3. Tap the play button on the page, then click **Allow** on the Mac.
+2. In the panel, click **+** and scan the code with its camera. It pairs at once, and the window
+   closes.
+3. Tap the play button on the page.
 
-The page has one button: play or stop. Each device gets a short name ("iPad 1", "iPhone 2"); to
+Each code pairs one device, while its window is open. **Copy Link** makes a link that works for 10
+minutes instead, to send to a device. The page has one button: play or stop. Each device gets a short name ("iPad 1", "iPhone 2"); to
 rename one, hover over it in the panel and click the pencil. It keeps playing with the screen locked
 and shows Play and Stop on the lock screen.
 
@@ -270,6 +272,7 @@ soundmaxxing status          # each speaker's timing and volume
 soundmaxxing sync            # line up every device from what it reports (no microphone)
 soundmaxxing connect "JBL Flip 6"
 soundmaxxing pages           # iPhones and iPads with the page open
+soundmaxxing url             # a link that pairs an iPhone or iPad (once, within 10 minutes)
 soundmaxxing tick-page iPhone
 soundmaxxing lipsync install # add lip sync for video (asks for the Mac password); then: on | off
 soundmaxxing uninstall       # remove everything
@@ -448,6 +451,9 @@ On an older router, 2.4 GHz or a weak signal, expect a lower limit: the test abo
   even with it.
 - iPhones and iPads: a phone call, Siri or another app's sound pauses the page; it resumes on its own
   when iOS allows, otherwise its button shows Resume.
+- The sound sent to iPhones and iPads isn't encrypted (that would need a certificate on each device).
+  Pairing keeps other devices from playing your Mac's sound, but someone recording the Wi‑Fi could
+  hear what a paired device plays.
 - Without the microphone, SoundMaxxing can only use the delay a device reports or a typical one.
   Some Bluetooth speakers add a delay they don't report, and it changes each time they connect: Sync
   with the microphone fixes that. Options > Fine-Tune Timing adjusts by hand; Reset Timing goes back
@@ -524,7 +530,7 @@ Updated with every change.
   doesn't apply. It appeared once here because a test ran the download's Intel half on purpose.
 
 - Every button works, whatever app is in front: the ones that ask something (Sync and Surround's
-  microphone question, **+**, Forget…, Uninstall…, an iPhone asking to play) open their question in a
+  microphone question, **+**, Forget…, Uninstall…) open their question in a
   window that shows over any app and takes the first click. An ordinary alert stayed hidden while
   another app was in front, so those buttons seemed to do nothing. Each button in the panel and the
   Options menu was clicked to check it.
@@ -544,6 +550,27 @@ Updated with every change.
   pictures (iTerm2, WezTerm, VS Code, kitty, Ghostty). It offers a lip-sync update only when the
   driver changed.
 - Uninstalling also removes the settings from the earlier name, so a new install starts fresh.
+- Pairing uses the code. **+** shows a QR code of a link with a one-time code after the `#`, a part
+  browsers never send over the network. The device proves it has the code, then proves a key worked
+  out from it each time it connects, answering a new challenge each time. So nobody else on the
+  Wi‑Fi can pop up questions on the Mac, play its sound or turn Multi-Speaker on, and a recording of
+  the Wi‑Fi can't be replayed. The Allow question is gone: the window closes by itself once the
+  device has paired. Devices paired with an earlier version scan the code once more: their IDs went
+  over the network in the clear, so an ID alone no longer counts. Pages from other sites are turned
+  away. Checked against the real server code (33 checks, including replays, wrong and used codes,
+  old IDs, Forget and other sites) and with the real page in Chrome (12 checks).
+- A start that fails leaves the Mac playing normally. Before, its sound could stay on the silent
+  lip-sync output.
+- The panel never waits for macOS's sound service. Everything that talks to it (turning on and off,
+  speakers connecting, volume, the command line) runs on SoundMaxxing's own queue, and the panel
+  shows what it last read. Before, starting the capture could hold the panel for up to 1.5 s.
+- After a dropout the shared delay grows by 20 ms, up to 60 ms in all, and comes back down 20 ms
+  after every 5 calm minutes; Sync resets it. Before, the extra time was undone straight away.
+- What a device reports can't push the shared delay past 1.5 s (a report counts up to 1 s), and odd
+  numbers in it can't crash the app.
+- The local API (command line, Control Center switch) answers only requests addressed to 127.0.0.1
+  or localhost, which stops a website that points its own name at the Mac (DNS rebinding), and it
+  checks its numbers. Its test endpoints need `SOUNDMAXXING_TEST_API=1`.
 
 **Next**
 

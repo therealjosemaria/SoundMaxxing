@@ -37,11 +37,6 @@ enum Settings {
         get { store.stringArray(forKey: "tickedPages") ?? [] }
         set { store.set(newValue, forKey: "tickedPages") }
     }
-    /// IDs of iPhones and iPads that have been allowed once; they can start from their page without asking.
-    static var allowedPages: [String] {
-        get { store.stringArray(forKey: "allowedPages") ?? [] }
-        set { store.set(newValue, forKey: "allowedPages") }
-    }
     /// Each network's limit on iPhones and iPads playing at once (see `WiFiGuard`), by `NetworkIdentity`.
     static var networkLimits: [String: Int] {
         get { store.dictionary(forKey: "networkLimits") as? [String: Int] ?? [:] }
@@ -104,10 +99,34 @@ enum LegacyDevice {
 /// Timing is automatic and never uses a microphone. Every couple of seconds `maintain()` reads again what
 /// each speaker, iPhone and iPad reports about its own delay, and follows any change: a Bluetooth speaker
 /// reconnecting, a sample rate change, an iPad switching to Bluetooth headphones, Wi‑Fi getting slower.
+///
+/// It all runs on its own queue (`queue`), never the main one: macOS's sound service can take a moment to
+/// answer (starting a capture, a speaker connecting, macOS asking for a permission), and the panel must
+/// never wait for it. Call everything here on that queue (`async`, or `onQueue` from a background
+/// thread). The callbacks run on the main queue.
 final class MultiSpeaker {
     static let shared = MultiSpeaker()
+
+    private static let queueKey = DispatchSpecificKey<Bool>()
+    let queue: DispatchQueue = {
+        let queue = DispatchQueue(label: "soundmaxxing.engine", qos: .userInitiated)
+        queue.setSpecific(key: MultiSpeaker.queueKey, value: true)
+        return queue
+    }()
+
+    /// Runs `work` on the queue.
+    func async(_ work: @escaping () -> Void) { queue.async(execute: work) }
+
+    /// Runs `body` on the queue and returns what it returns (straight away if already on it). Not from the
+    /// main queue, except when the app quits.
+    func onQueue<T>(_ body: () throws -> T) rethrows -> T {
+        if DispatchQueue.getSpecific(key: Self.queueKey) == true { return try body() }
+        return try queue.sync(execute: body)
+    }
     /// Extra time for Wi‑Fi hiccups, on top of what an iPhone or iPad reports it needs.
     static let wifiMarginMs = 70.0
+    /// The most an iPhone's or iPad's report of the time its sound takes to arrive counts for.
+    static let maxPageNeedMs = 1000.0
 
     let server = StreamServer.shared
     let engine = PlaybackEngine()
@@ -122,19 +141,23 @@ final class MultiSpeaker {
     var onPagesChanged: (() -> Void)?
     /// Called on the main queue after Multi-Speaker was turned on or off from outside the panel.
     var onStateChanged: (() -> Void)?
-    /// Asks the person at the Mac whether a new device may play (id, name). Called on the main queue.
-    var onPairingRequest: ((String, String) -> Void)?
+    /// A new iPhone or iPad has paired with this code (its window can close). Called on the main queue.
+    var onPaired: ((String) -> Void)?
     /// Shows a problem to the person at the Mac. Called on the main queue.
     var onProblem: ((String) -> Void)?
     /// A speaker, iPhone or iPad has just started playing (ticked on the Mac or Play on its page), so it
     /// can be lined up. Called on the main queue.
     var onDeviceStarted: ((String) -> Void)?
     /// Opens the panel as if the menu bar icon was clicked, then reports its window (for screenshots).
+    /// Called on the queue; it goes to the main queue itself.
     var panelOpener: ((@escaping ([String: Any]) -> Void) -> Void)?
 
+    private func pagesDidChange() { DispatchQueue.main.async { self.onPagesChanged?() } }
+    private func stateDidChange() { DispatchQueue.main.async { self.onStateChanged?() } }
+    private func show(problem: String) { DispatchQueue.main.async { self.onProblem?(problem) } }
+    private func deviceDidStart(_ id: String) { DispatchQueue.main.async { self.onDeviceStarted?(id) } }
+
     private let lock = NSLock()
-    private var pendingApprovals = Set<String>()
-    private var deniedPages = Set<String>()
     private var masterGain: Float = 1
     private var sentPageConfig = ""
     private var gainTimer: DispatchSourceTimer?
@@ -152,7 +175,7 @@ final class MultiSpeaker {
     /// The microphone is on (a sync or Surround is listening).
     var isListening = false
     /// Called on the main queue when the microphone turns on or off.
-    var onListeningChanged: (() -> Void)?
+    var onListeningChanged: ((Bool) -> Void)?
     private var feedRates = Set<Double>()
     private let namesLock = NSLock()
     /// Each speaker's own volume scale, by UID, for the device it was read from.
@@ -169,6 +192,8 @@ final class MultiSpeaker {
     /// The capture couldn't run on the lip-sync output's clock: use a speaker's until Multi-Speaker
     /// starts again.
     private var lipSyncClockFailed = false
+    /// When `maintain` may try starting again after a failed start (host ms).
+    private var retryStartAtMs = 0.0
 
     // MARK: - On and off
 
@@ -177,19 +202,27 @@ final class MultiSpeaker {
         LegacyDevice.removeIfPresent()
         Self.migrateLevels()
         UserDefaults.standard.removeObject(forKey: "hardwareTracked")  // from an earlier build
+        // Devices allowed by 1.0.5 or earlier pair again with the code: their IDs went over the network in
+        // the clear, so an ID alone proves nothing (see `Pairing`).
+        UserDefaults.standard.removeObject(forKey: "allowedPages")
         feeds.attach(engine)
         feeds.onChunk = { chunk in StreamServer.shared.broadcast(chunk) }
+        server.callbackQueue = queue
         server.nameForPage = { [weak self] id, kind in self?.assignName(id, kind: kind) ?? kind }
         server.onChange = { [weak self] in self?.pagesChanged() }
         server.onJoinRequest = { [weak self] id, name, explicit in self?.handleJoin(id, name, explicit: explicit) }
         server.onLeave = { [weak self] id in
             _ = self?.setPageTicked(id, false)
-            self?.onStateChanged?()
+            self?.stateDidChange()
+        }
+        server.onPaired = { [weak self] _, _, code in
+            self?.pagesDidChange()
+            DispatchQueue.main.async { self?.onPaired?(code) }
         }
         server.apiHandler = { [weak self] path, query, reply in self?.handleAPI(path, query, reply) }
         server.start()
         // Follow the volume keys closely: 5 times a second.
-        let timer = DispatchSource.makeTimerSource(queue: .main)
+        let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 0.2, repeating: 0.2)
         timer.setEventHandler { [weak self] in self?.applyGains() }
         timer.resume()
@@ -241,11 +274,14 @@ final class MultiSpeaker {
             return EngineError.capture.localizedDescription
         case .unknown:
             problem = "Allow System Audio Recording to start."
-            if Thread.isMainThread, !AudioCapturePermission.isAsking {
+            DispatchQueue.main.async {
+                guard !AudioCapturePermission.isAsking else { return }
                 AudioCapturePermission.request { [weak self] granted in
-                    guard let self, Settings.wantsActive else { return }
-                    self.problem = granted ? self.startEngine() : EngineError.capture.localizedDescription
-                    self.onStateChanged?()
+                    self?.async {
+                        guard let self, Settings.wantsActive else { return }
+                        self.problem = granted ? self.startEngine() : EngineError.capture.localizedDescription
+                        self.stateDidChange()
+                    }
                 }
             }
             return nil
@@ -256,8 +292,9 @@ final class MultiSpeaker {
         let hidden = speakerHiddenMs()
         lock.lock()
         defer { lock.unlock() }
-        chooseVolumeDevice()
-        takeOverOutput()
+        let outputBefore = Audio.defaultOutput
+        let movedForVolume = chooseVolumeDevice()
+        let lipSyncOutput = showLipSyncOutput()
         do {
             guard let clock = captureClockUID() else { throw EngineError.noClock }
             let speakers = connectedSpeakers()
@@ -277,9 +314,19 @@ final class MultiSpeaker {
                 guard let fallback = captureClockUID() else { throw error }
                 try start(fallback)
             }
+            // The capture runs: only now does the Mac's output move to the lip-sync output, which plays
+            // nothing itself.
+            if let lipSyncOutput { switchToLipSync(lipSyncOutput) }
             manageHardwareVolumes(playing: connectedSpeakers())
             problem = nil
         } catch {
+            // Leave the Mac as it was, playing through its own output: nothing captures its sound now.
+            engine.stop()
+            releaseOutput()
+            Settings.lipSyncMasterDb = nil
+            lipSync.turnOff()
+            if movedForVolume, Audio.defaultOutput != outputBefore { Audio.setDefaultOutput(outputBefore) }
+            restoreHardwareVolumes()
             problem = error.localizedDescription
             return problem
         }
@@ -291,16 +338,19 @@ final class MultiSpeaker {
     // MARK: - Lip sync
 
     /// While Multi-Speaker plays, the lip-sync output (if this Mac has it) becomes the Mac's output, at the
-    /// volume the Mac had: its volume scale is the Mac's own speakers', so the volume stays put.
-    private func takeOverOutput() {
-        guard Settings.lipSyncEnabled, LipSyncOutput.isInstalled else { return }
+    /// volume the Mac had: its volume scale is the Mac's own speakers', so the volume stays put. First it's
+    /// only shown, so the capture can run on its clock; `startEngine` makes it the Mac's output once the
+    /// capture runs.
+    private func showLipSyncOutput() -> AudioObjectID? {
+        guard Settings.lipSyncEnabled, LipSyncOutput.isInstalled else { return nil }
         let current = Audio.defaultOutput
-        // Already the Mac's output (SoundMaxxing restarted within seconds): just keep it.
-        let alreadyOurs = Audio.uid(of: current) == LipSyncOutput.deviceUID
-        if !alreadyOurs, let uid = Audio.uid(of: current), !Audio.isAggregate(current) { Settings.outputBeforeLipSync = uid }
-        guard let output = lipSync.turnOn() else { return }
+        // Already the Mac's output (SoundMaxxing restarted within seconds): it's kept.
+        if Audio.uid(of: current) != LipSyncOutput.deviceUID, let uid = Audio.uid(of: current), !Audio.isAggregate(current) {
+            Settings.outputBeforeLipSync = uid
+        }
+        guard let output = lipSync.turnOn() else { return nil }
         lipSyncWasPresent = true
-        if !alreadyOurs { switchToLipSync(output) }
+        return output
     }
 
     /// Makes the lip-sync output the Mac's output, at the volume (and mute) the Mac's output had, or
@@ -387,13 +437,16 @@ final class MultiSpeaker {
 
     /// The volume keys change the default output's volume, and SoundMaxxing applies that to every speaker.
     /// So the default output must have a volume control (not an HDMI display, not a combined device).
-    private func chooseVolumeDevice() {
+    /// Returns whether it moved the Mac's output.
+    @discardableResult
+    private func chooseVolumeDevice() -> Bool {
         let current = Audio.defaultOutput
-        guard Audio.isAggregate(current) || Audio.volume(of: current) == nil else { return }
+        guard Audio.isAggregate(current) || Audio.volume(of: current) == nil else { return false }
         let candidates = ["BuiltInSpeakerDevice"] + Settings.selected + Audio.outputDevices().map(\.uid)
         if let pick = candidates.compactMap(Audio.device(uid:)).first(where: { !Audio.isAggregate($0) && Audio.volume(of: $0) != nil }) {
-            Audio.setDefaultOutput(pick)
+            return Audio.setDefaultOutput(pick)
         }
+        return false
     }
 
     /// A steady output to pace the capture (its clock only paces it; timing comes from the host clock).
@@ -531,14 +584,13 @@ final class MultiSpeaker {
         var uids = Settings.selected.filter { $0 != uid }
         if on { uids.append(uid) }
         let error = setSelection(uids)
-        if on, error == nil, isActive { onDeviceStarted?(uid) }
+        if on, error == nil, isActive { deviceDidStart(uid) }
         return error
     }
 
     /// Ticks or unticks an iPhone or iPad. When the Wi‑Fi has no room for another one, it waits instead
     /// (its button shows it) and starts on its own once there's room.
     func setPageTicked(_ id: String, _ on: Bool) -> String? {
-        if !Settings.allowedPages.contains(id) && on { Settings.allowedPages.append(id) }
         if on, !Settings.tickedPages.contains(id), isActive, !hasRoomForAnotherPage() {
             waitingForRoom.insert(id)
             sentPageConfig = ""
@@ -692,10 +744,14 @@ final class MultiSpeaker {
 
     private func updateDelayLocked(fromScratch: Bool = false) {
         // A page plays at (shared delay - its hidden delay), and needs that to be more than the time its
-        // chunks take to arrive (which it reports) plus a margin for Wi‑Fi hiccups.
+        // chunks take to arrive (which it reports) plus a margin for Wi‑Fi hiccups. What a page reports is
+        // capped: a device that needs more than a second can't keep up anyway (`WiFiGuard` sees it as
+        // strained and pauses it if it keeps breaking up), and it mustn't hold everyone else back.
         let ticked = Set(Settings.tickedPages)
         let pages = server.speakers.filter { ticked.contains($0.id) }
-        let pagesNeed = pages.map { page in max(page.stats["needMs"] ?? 130, 0) + Self.wifiMarginMs + pageHiddenMs(page.id) }.max()
+        let pagesNeed = pages.map { page in
+            min(max(page.stats["needMs"] ?? 130, 0), Self.maxPageNeedMs) + Self.wifiMarginMs + pageHiddenMs(page.id)
+        }.max()
         engine.updateDelay(pagesNeedMs: pagesNeed ?? 0, fromScratch: fromScratch)
     }
 
@@ -838,13 +894,13 @@ final class MultiSpeaker {
         Settings.pageNames = names
         namesLock.unlock()
         server.setName(id, name)
-        onPagesChanged?()
+        pagesDidChange()
     }
 
     private func pagesChanged() {
         updateDelay()
         pushPageSettings()
-        onPagesChanged?()
+        pagesDidChange()
     }
 
     /// The iPhones and iPads that play now: ticked, connected and not paused for the Wi‑Fi.
@@ -871,21 +927,19 @@ final class MultiSpeaker {
     func pushPageSettings() {
         let active = isActive
         let ticked = Set(Settings.tickedPages)
-        let known = Set(Settings.allowedPages).union(ticked).union(pendingApprovals).union(deniedPages)
-            .union(server.speakers.map(\.id))
+        let known = PairedPages.ids.union(ticked).union(server.speakers.map(\.id))
+        let masterDb = master.db
         var configs: [String: StreamServer.PageConfig] = [:]
         for id in known {
             let state: String
-            if pendingApprovals.contains(id) { state = "waiting" }
-            else if ticked.contains(id) && wifi.isPaused(id) { state = active ? "full" : "paused" }
+            if ticked.contains(id) && wifi.isPaused(id) { state = active ? "full" : "paused" }
             else if ticked.contains(id) { state = active ? "on" : "paused" }
             else if waitingForRoom.contains(id) { state = "full" }
-            else if deniedPages.contains(id) { state = "denied" }
             else { state = "off" }
             let delay = max(60, engine.delayMs - pageHiddenMs(id))
             let trim = Self.db(forLevel: level(of: id))
-            let volume = isListening || TestOptions.muted ? 0 : Double(Self.gain(db: trim + master.db))
-            configs[id] = StreamServer.PageConfig(delayMs: delay, enabled: state == "on", state: state, volume: volume)
+            let volume = isListening || TestOptions.muted ? 0 : Double(Self.gain(db: trim + masterDb))
+            configs[id] = StreamServer.PageConfig(delayMs: delay, enabled: state == "on", state: state, volume: volume.isFinite ? volume : 0)
         }
         // Feeds for the sample rates of the pages that play.
         let rates = active ? Set(server.speakers.filter { configs[$0.id]?.enabled == true }.map(\.rate)) : []
@@ -894,51 +948,31 @@ final class MultiSpeaker {
             feeds.setRates(rates)
         }
         let signature = configs.sorted { $0.key < $1.key }
-            .map { "\($0.key):\($0.value.state):\(Int($0.value.delayMs)):\(Int($0.value.volume * 1000))" }.joined(separator: ",")
+            .map { String(format: "%@:%@:%.0f:%.3f", $0.key, $0.value.state, $0.value.delayMs, $0.value.volume) }.joined(separator: ",")
         guard signature != sentPageConfig else { return }
         sentPageConfig = signature
         server.update(configs: configs, fallback: StreamServer.PageConfig(delayMs: engine.delayMs, enabled: false, state: "off"))
     }
 
-    /// A page pressed Play (explicit) or has just been started. Allowed devices start playing straight away,
-    /// turning Multi-Speaker on if needed. New devices need an OK on the Mac first.
+    /// A paired iPhone or iPad pressed Play (explicit) or has just been started: it starts playing, turning
+    /// Multi-Speaker on if needed. (Only paired devices get this far; see `StreamServer` and `Pairing`.)
     private func handleJoin(_ id: String, _ name: String, explicit: Bool) {
-        if Settings.allowedPages.contains(id) {
-            if !isActive, let error = activate() { onProblem?("\(name) can't play yet: \(error)") }
-            if !Settings.tickedPages.contains(id) { _ = setPageTicked(id, true) }
-            pushPageSettings()
-            onStateChanged?()
-            if Settings.tickedPages.contains(id) { onDeviceStarted?(id) }
-            return
-        }
-        guard !pendingApprovals.contains(id), explicit || !deniedPages.contains(id) else { return }
-        deniedPages.remove(id)
-        pendingApprovals.insert(id)
-        sentPageConfig = ""
+        if !isActive, let error = activate() { show(problem: "\(name) can't play yet: \(error)") }
+        if !Settings.tickedPages.contains(id) { _ = setPageTicked(id, true) }
         pushPageSettings()
-        onPairingRequest?(id, name)
+        stateDidChange()
+        if Settings.tickedPages.contains(id) { deviceDidStart(id) }
     }
 
-    /// The answer to a pairing request. Returns a problem to show, if any.
-    func answerPairing(_ id: String, allow: Bool) -> String? {
-        pendingApprovals.remove(id)
-        var problem: String?
-        if allow {
-            if !isActive { problem = activate() }
-            _ = setPageTicked(id, true)
-        } else {
-            deniedPages.insert(id)
-        }
-        sentPageConfig = ""
-        pushPageSettings()
-        onStateChanged?()
-        return problem
-    }
+    /// Whether any iPhone or iPad is paired.
+    var hasPairedPages: Bool { !PairedPages.ids.isEmpty }
 
-    /// Forgets every allowed iPhone and iPad; they'll have to ask again.
+    /// Forgets every paired iPhone and iPad and disconnects them; each has to scan the Mac's code again.
     func forgetPages() {
-        Settings.allowedPages = []
+        PairedPages.forgetAll()
         Settings.tickedPages = []
+        server.dropUnpaired()
+        sentPageConfig = ""
         pushPageSettings()
     }
 
@@ -954,7 +988,11 @@ final class MultiSpeaker {
         let lipSyncArrived = Settings.lipSyncEnabled && LipSyncOutput.isInstalled
             && (!lipSync.wanted || (!lipSyncClockFailed && LipSyncOutput.device != nil && engine.clockUID != LipSyncOutput.deviceUID))
         if !engine.isRunning || engine.capture.isStalled || engine.capture.rateChanged || lipSyncArrived {
-            if let error = startEngine() { problem = error }
+            // After a failed start, try again every 10 seconds rather than at every check.
+            if HostClock.nowMs >= retryStartAtMs, let error = startEngine() {
+                problem = error
+                retryStartAtMs = HostClock.nowMs + 10_000
+            }
         } else {
             let hidden = speakerHiddenMs()
             lock.lock()
@@ -965,7 +1003,7 @@ final class MultiSpeaker {
             manageHardwareVolumes(playing: connectedSpeakers())
             // A Bluetooth speaker that just (re)connected has a new delay: line it up again.
             for uid in started where Audio.outputDevices().first(where: { $0.uid == uid })?.isBluetooth == true {
-                onDeviceStarted?(uid)
+                deviceDidStart(uid)
             }
         }
         maintainLipSync()
@@ -982,13 +1020,13 @@ final class MultiSpeaker {
         if actions.changed {
             sentPageConfig = ""
             pushPageSettings()
-            onPagesChanged?()
+            pagesDidChange()
         }
         if let id = actions.probe {
-            wifi.runProbe(on: id, server: server, playingCount: playing.count) { [weak self] in
+            wifi.runProbe(on: id, server: server, playingCount: playing.count, queue: queue) { [weak self] in
                 self?.sentPageConfig = ""
                 self?.pushPageSettings()
-                self?.onPagesChanged?()
+                self?.pagesDidChange()
             }
         }
         // One waiting device at a time, so the network can settle.
@@ -999,8 +1037,8 @@ final class MultiSpeaker {
             updateDelay()
             sentPageConfig = ""
             pushPageSettings()
-            onPagesChanged?()
-            onDeviceStarted?(id)
+            pagesDidChange()
+            deviceDidStart(id)
         }
     }
 
@@ -1049,11 +1087,11 @@ final class MultiSpeaker {
                                          "latencyMs": lipSyncLatencyMs, "clock": engine.clockUID ?? ""]]))
         case "/api/on":
             let error = activate()
-            onStateChanged?()
+            stateDidChange()
             reply(error == nil ? 200 : 409, json(["ok": error == nil, "active": isActive, "error": error ?? ""]))
         case "/api/off":
             deactivate()
-            onStateChanged?()
+            stateDidChange()
             reply(200, json(["ok": true, "active": isActive]))
         case "/api/reload":
             refreshSpeakers()
@@ -1063,7 +1101,8 @@ final class MultiSpeaker {
             let error = setPageTicked(target.id, query["on"] != "0")
             reply(error == nil ? 200 : 409, json(["ok": error == nil, "error": error ?? "", "name": target.name]))
         case "/api/volume":
-            guard let key = query["name"], let value = query["value"].flatMap(Double.init) else { return reply(400, json(["error": "usage"])) }
+            guard let key = query["name"], let value = query["value"].flatMap(Double.init), value.isFinite, (0...100).contains(value)
+            else { return reply(400, json(["error": "usage: a name and a volume from 0 to 100"])) }
             if let device = Audio.outputDevices().first(where: { $0.uid == key || $0.name.localizedCaseInsensitiveContains(key) }) {
                 setLevel(device.uid, value / 100)
                 reply(200, json(["ok": true, "name": device.name]))
@@ -1079,8 +1118,9 @@ final class MultiSpeaker {
         case "/api/bulk":
             // The priority test: the page downloads filler from this Mac while it plays.
             guard let target = page(query) else { return reply(404, json(["error": "no such page"])) }
-            server.startBulkTest(page: target.id, bytes: Int(query["bytes"] ?? "") ?? 200_000_000,
-                                 streams: Int(query["streams"] ?? "") ?? 2, seconds: Double(query["seconds"] ?? "") ?? 30)
+            let seconds = Double(query["seconds"] ?? "").flatMap { $0.isFinite ? $0 : nil } ?? 30
+            server.startBulkTest(page: target.id, bytes: max(0, min(Int(query["bytes"] ?? "") ?? 200_000_000, 8_000_000_000)),
+                                 streams: max(1, min(Int(query["streams"] ?? "") ?? 2, 4)), seconds: max(1, min(seconds, 300)))
             reply(200, json(["ok": true, "name": target.name]))
         case "/api/bulkstop":
             server.stopBulkTest()
@@ -1104,14 +1144,18 @@ final class MultiSpeaker {
             reply(200, json(["ok": true, "enabled": Settings.lipSyncEnabled, "installed": LipSyncOutput.isInstalled]))
         case "/api/capturefind":
             // Where a test chirp is in the last moments of captured sound (host ms). For tests.
-            guard let recent = engine.capture.recent(ms: Double(query["ms"] ?? "") ?? 1500),
+            guard let recent = engine.capture.recent(ms: Double(query["ms"] ?? "").flatMap { $0.isFinite ? $0 : nil } ?? 1500),
                   let hit = ChirpFinder.find(in: recent.samples, rate: engine.capture.rate)
             else { return reply(404, json(["ok": false])) }
             reply(200, json(["ok": true, "atMs": recent.startMs + hit.ms, "clarity": hit.clarity, "rate": engine.capture.rate]))
+        case "/api/pairlink":
+            // For the command line: a link that pairs one iPhone or iPad within 10 minutes.
+            let code = server.startPairing(seconds: 600)
+            reply(200, json(["ok": true, "url": StreamServer.pageURL + "/#pair=" + code]))
         case "/api/sync":
             do {
                 let lines = try syncAll()
-                onStateChanged?()
+                stateDidChange()
                 reply(200, json(["ok": true, "summary": lines.joined(separator: "\n"), "delayMs": engine.delayMs]))
             } catch {
                 reply(409, json(["ok": false, "error": error.localizedDescription]))

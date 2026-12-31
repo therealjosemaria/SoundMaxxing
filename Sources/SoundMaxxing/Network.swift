@@ -227,8 +227,9 @@ final class WiFiGuard {
         return actions
     }
 
-    /// The Wi‑Fi test on one playing page. Calls back on the main queue when done (or given up).
-    func runProbe(on id: String, server: StreamServer, playingCount: Int, completion: @escaping () -> Void) {
+    /// The Wi‑Fi test on one playing page, its steps on `queue` (MultiSpeaker's). Calls back on `queue` when
+    /// done (or given up).
+    func runProbe(on id: String, server: StreamServer, playingCount: Int, queue: DispatchQueue, completion: @escaping () -> Void) {
         guard !probing, let key = networkKey else { return completion() }
         probing = true
         let steps = Self.probeSteps.filter { $0 > playingCount }
@@ -253,7 +254,7 @@ final class WiFiGuard {
             server.setProbe(id, extraBytesPerChunk: (total - playingCount) * Self.fillerBytesPerDevice)
             var checks = 0
             func check() {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                queue.asyncAfter(deadline: .now() + 0.25) {
                     checks += 1
                     let stats = server.takeProbeStats()
                     // A queue that stayed for the whole quarter second, or anything dropped: past what it can carry.
