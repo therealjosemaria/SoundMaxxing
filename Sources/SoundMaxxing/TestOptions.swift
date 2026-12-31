@@ -1,7 +1,13 @@
 import Foundation
 
 /// Switches for testing on one Mac without an iPhone or iPad. All are environment variables and
-/// none are set in normal use.
+/// none are set in normal use. For example, a browser on this Mac as a stand-in iPhone:
+///
+///     SOUNDMAXXING_ALLOW_LOCAL_PAGE=1 SOUNDMAXXING_TAP_EXCLUDE=com.google.Chrome \
+///       build/SoundMaxxing.app/Contents/MacOS/SoundMaxxing
+///
+/// then open http://<Mac's address>:8770/?autostart=1 in Chrome started with
+/// --autoplay-policy=no-user-gesture-required.
 ///
 /// - `SOUNDMAXXING_ALLOW_LOCAL_PAGE=1`: let a browser on this Mac open the player page.
 /// - `SOUNDMAXXING_TAP_EXCLUDE=<bundle ID prefix>`: leave that app's sound out of the capture, so a

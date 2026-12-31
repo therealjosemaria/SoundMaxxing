@@ -456,26 +456,9 @@ On an older router, 2.4 GHz or a weak signal, expect a lower limit: the test abo
   adds about 3 ms.
 - The app isn't notarized. The Terminal line installs it without questions; a copy downloaded with a
   browser needs **Open Anyway** once, in System Settings > Privacy & Security.
-- macOS hides menu bar icons that don't fit (a MacBook's notch leaves little room), leftmost first,
-  with no overflow menu. SoundMaxxing's icon starts where macOS puts new icons, on the left; ⌘-drag it
-  next to Control Center to keep it visible. On macOS 26 and earlier,
-  `defaults -currentHost write -globalDomain NSStatusItemSpacing -int 8` and
-  `defaults -currentHost write -globalDomain NSStatusItemSelectionPadding -int 6`, then logging out and
-  in, fit more icons (`defaults -currentHost delete -globalDomain NSStatusItemSpacing` and
-  `... NSStatusItemSelectionPadding` undo it).
-
-## Testing without an iPhone
-
-A browser on the same Mac can stand in for an iPhone. These environment variables (see
-`Sources/SoundMaxxing/TestOptions.swift`) are for that and aren't needed in normal use:
-
-```sh
-SOUNDMAXXING_ALLOW_LOCAL_PAGE=1 SOUNDMAXXING_TAP_EXCLUDE=com.google.Chrome \
-  "build/SoundMaxxing.app/Contents/MacOS/SoundMaxxing"
-```
-
-Then open `http://<Mac's address>:8770/?autostart=1` in Chrome started with
-`--autoplay-policy=no-user-gesture-required`.
+- If SoundMaxxing's icon isn't in the menu bar, the menu bar is full: macOS hides the icons that
+  don't fit, leftmost first. ⌘-drag another icon off the menu bar to make room, then ⌘-drag
+  SoundMaxxing's next to Control Center to keep it in view.
 
 ## Progress
 
