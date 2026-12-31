@@ -127,7 +127,7 @@ haven't tested the other apps; macOS's Multi-Output Device we have used.
 | 💸 Free | ✅ | ❌ | ✅ | ✅ | ✅ |
 | 🔈 Mac, Bluetooth and TV speakers | ✅ | ✅ | ✅ | ✅ | ✅ |
 | 📱 iPhones and iPads | ✅ | ⚠️ | ❌ | ❌ | ❌ |
-| 🔁 Lines up by itself | ✅ | ✅ | ❌ | ❌ | ❌ |
+| 🔁 In sync with no setup | ✅ | ✅ | ❌ | ❌ | ❌ |
 | 🎙 Microphone sync | ✅ | ❌ | ✅ | ✅ | ❌ |
 | 🔊 Equal loudness | ✅ | – | – | ❌ | ❌ |
 | 🎬 Lip sync for video | ✅ | ❌ | ❌ | ❌ | ❌ |
