@@ -102,7 +102,7 @@ Mac asks for its password).
   instead of dropouts.
 - 🔄 Re-syncs by itself when something changes: a speaker reconnects, the Mac's sound format changes,
   or an iPad switches to Bluetooth headphones. No need to click Sync.
-- 🔵 Paired Bluetooth speakers show up even when disconnected; ticking one connects it.
+- 🔵 Bluetooth speakers paired with the Mac show up even when disconnected; ticking one connects it.
 - ⌨ A command line for scripts and shortcuts: `soundmaxxing on`, `sync`, `list` and more (see
   [Command line](#command-line)).
 - 🎛 A **Multi-Speaker** switch for Control Center on macOS 26, in a build made with Xcode.
@@ -209,6 +209,13 @@ speaker (its own delay isn't reported and changes each time it connects) or a TV
 doesn't state its delay. iPhones, iPads, the Mac's speakers and AirPlay report theirs.
 
 Nothing is recorded or sent anywhere; the sound sent to iPhones and iPads stays on your local network.
+
+### Bluetooth speakers
+
+1. Pair it with the Mac once, as usual: put it in pairing mode, then System Settings > Bluetooth >
+   **Connect**. SoundMaxxing doesn't pair new speakers itself.
+2. From then on it's in the panel, even while it's disconnected.
+3. Tick it: SoundMaxxing connects it and plays on it.
 
 ### iPhones and iPads
 
