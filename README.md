@@ -26,7 +26,7 @@
 ## Features
 
 <p align="center">
-  <img src="docs/images/menu-bar.png" width="480" alt="The SoundMaxxing icon in the menu bar, circled in red, between Wi-Fi and Control Center"><br>
+  <img src="docs/images/menu-bar.png" width="480" alt="The SoundMaxxing icon in the menu bar, circled in red"><br>
   It lives in the menu bar (circled) and the Dock. Click it and its panel opens:
 </p>
 
