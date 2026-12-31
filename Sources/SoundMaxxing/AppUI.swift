@@ -153,6 +153,7 @@ final class AppModel: ObservableObject {
     /// microphone question's, for that scene) for `screencapture -l`.
     func startDemo(_ scene: String) {
         if scene.hasSuffix("-light") { NSApp.appearance = NSAppearance(named: .aqua) }
+        if scene.hasSuffix("-dark") { NSApp.appearance = NSAppearance(named: .darkAqua) }
         func row(_ id: String, _ name: String, _ symbol: String, page: Bool = false) -> DeviceRow {
             DeviceRow(id: id, name: name, symbol: symbol, ticked: true, available: true, isPage: page, interrupted: false, paired: nil)
         }
@@ -997,9 +998,12 @@ final class FloatingAlert: NSObject {
         let view = AlertView(icon: icon ?? NSApp.applicationIconImage, title: title, message: message, accessory: accessory,
                              buttons: buttons) { [weak alert] choice in alert?.choose(choice) }
         let host = FirstClickHostingView(rootView: view)
-        host.frame.size = host.fittingSize
+        // The content fills the whole window, hidden title bar included, so the window is exactly its size.
+        if #available(macOS 14.0, *) { host.safeAreaRegions = [] }
+        let size = host.fittingSize
+        host.frame.size = size
         alert.panel.contentView = host
-        alert.panel.setContentSize(host.fittingSize)
+        alert.panel.setFrame(NSRect(origin: alert.panel.frame.origin, size: size), display: false)
         // On the screen with the pointer, a little above the middle, like macOS's own alerts.
         let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
         if let area = screen?.visibleFrame {
@@ -1091,7 +1095,6 @@ private struct AlertView: View {
         .padding(.top, 20)
         .padding(.bottom, 16)
         .frame(width: max(260, (accessory?.frame.width ?? 0) + 40))
-        .ignoresSafeArea()  // the hidden title bar adds no space above the icon
     }
 }
 

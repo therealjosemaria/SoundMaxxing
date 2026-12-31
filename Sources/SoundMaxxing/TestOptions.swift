@@ -11,8 +11,9 @@ import Foundation
 /// - `SOUNDMAXXING_NETWORK_KEY=<name>`: treat the network as this one, so tests don't touch the real
 ///   network's device limit.
 /// - `SOUNDMAXXING_PORT_OFFSET=<n>`: use other ports (for tests next to the running app).
-/// - `SOUNDMAXXING_DEMO=panel|syncing|microphone`: show the panel with example devices, for the
-///   README's pictures. Touches no sound device and connects nothing; prints the window numbers.
+/// - `SOUNDMAXXING_DEMO=panel|syncing|microphone` (add `-light` or `-dark`): show the panel with example
+///   devices, for the README's pictures. Touches no sound device and connects nothing; prints the window
+///   numbers.
 enum TestOptions {
     static let muted = ProcessInfo.processInfo.environment["SOUNDMAXXING_MUTE"] != nil
     static let networkKey = ProcessInfo.processInfo.environment["SOUNDMAXXING_NETWORK_KEY"].flatMap { $0.isEmpty ? nil : $0 }

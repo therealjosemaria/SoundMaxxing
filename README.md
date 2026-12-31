@@ -25,9 +25,11 @@
 
 ## Features
 
+### 📍 In your menu bar
+
 <p align="center">
   <img src="docs/images/menu-bar.png" width="480" alt="The SoundMaxxing icon in the menu bar, circled in red"><br>
-  It lives in the menu bar (circled) and the Dock. Click it and its panel opens:
+  Click its icon (circled), or SoundMaxxing in the Dock, and its panel opens:
 </p>
 
 <table>
@@ -44,11 +46,11 @@
   <tr>
     <td>
       <h3>📱 iPhones and iPads join through Safari</h3>
-      <p>Click <b>+</b>, scan the code with the phone's camera, tap play. No app to install.</p>
+      <p>Click <b>+</b>, scan the code with its camera, tap play. No app to install.</p>
       <p>It keeps playing with the screen locked, shows Play and Stop on the lock screen, and gets
       a short name like "iPhone 1" that you can rename.</p>
     </td>
-    <td width="46%" align="center"><img src="docs/images/phone-play-light.png" width="200" alt="The phone page: one round play button"></td>
+    <td width="46%" align="center"><img src="docs/images/phone-play-light.png" width="200" alt="The page on an iPhone: one round play button"></td>
   </tr>
   <tr>
     <td align="center"><img src="docs/images/microphone-dark.png" width="300" alt="The microphone question: Allow Once, Always Allow, Don't Allow"></td>
@@ -67,12 +69,14 @@
   </tr>
 </table>
 
+### 🎯 Every speaker plays the same moment
+
 <p align="center">
   <img src="docs/images/timing.svg" width="820" alt="Each device is fed early by its own delay, so all of them play the same moment together">
 </p>
 
-Every device plays the same moment of the song: SoundMaxxing holds the sound back by just the right
-amount for each one, from what it reports (or what the microphone measured).
+SoundMaxxing holds each device's sound back by just the right amount, from the delay it reports (or the
+microphone measured), so a slow Bluetooth speaker and the Mac's own speakers are heard together.
 
 ### 🎬 Lip sync for video
 
@@ -90,11 +94,11 @@ to match. Measured with Apple's own video machinery (what Safari uses): the soun
 its picture. Turn it on in **Options > Lip Sync for Video**; it adds a small audio driver once (your
 Mac asks for its password).
 
-**And under the hood**
+### ⚙️ Under the hood
 
 - 🎼 Lossless sound to iPhones and iPads, with high-quality sample rate conversion everywhere.
 - 📶 Wi‑Fi that holds up: the music is sent as priority traffic, each network gets a device limit
-  (up to 24 by default, tested silently), and a phone that can't keep up gets lighter sound
+  (up to 24 by default, tested silently), and a device that can't keep up gets lighter sound
   instead of dropouts.
 - 🔄 Follows changes by itself: a speaker reconnecting, a sample rate change, an iPad switching to
   Bluetooth headphones.
@@ -128,7 +132,7 @@ Mac asks for its password).
 
 ✅ yes · ⚠️ partly · ❌ no · – not stated by its maker
 
-SoundMaxxing is for the speakers around you: what the Mac can play to, plus the phones and tablets
+SoundMaxxing is for the speakers around you: what the Mac can play to, plus the iPhones and iPads
 already in the room, lined up without fiddling. If you have AirPlay or Sonos speakers, Airfoil or
 AudioSync can reach them and SoundMaxxing can't.
 
@@ -301,7 +305,7 @@ soundmaxxing uninstall       # remove everything
   a silent test of under 10 seconds sends it extra filler in steps (4 to 40 devices' worth) and stops
   at the first sign of a queue. A network that can't carry about 40 devices' worth gets a lower limit,
   so the music uses at most about half of what it can carry. The test never raises the limit, because
-  one device can't show the overhead of many separate phones; real use does: a device that has to
+  one device can't show the overhead of many separate devices; real use does: a device that has to
   wait gets in once the network has been calm for a minute, and the limit goes back down if that
   brought strain. The test runs again if the Mac's own signal changes a lot (it was moved).
 - **A busy network:** new devices wait while any playing one shows strain. A device that keeps
@@ -352,8 +356,8 @@ late. The iPad alone, later, carried 64 devices' worth with no queue: the device
 (here the iPhone, near the floor) sets the pace for everyone.
 
 **So:** this Wi‑Fi carried about **45 Mbit/s cleanly** and topped out near 60. The default limit of
-**24 phones and tablets** is about 25 Mbit/s of real music: roughly half of the clean amount, leaving
-room for everything else on the network and for the extra overhead of many separate phones.
+**24 iPhones and iPads** is about 25 Mbit/s of real music: roughly half of the clean amount, leaving
+room for everything else on the network and for the extra overhead of many separate devices.
 
 ### 💻 The Mac itself
 
@@ -395,7 +399,7 @@ The question mark next to **+** in the panel shows this network's limit.
 | More of… | Costs | What SoundMaxxing does |
 | --- | --- | --- |
 | 🔵 Bluetooth speakers | About 0.2 s more delay for everyone: every device waits for the slowest | Measures each one; the delay stays as short as the slowest device allows |
-| 📱 Phones and tablets | Wi‑Fi airtime, about 1 Mbit/s each | The device limit above, priority marking, lighter sound only under strain |
+| 📱 iPhones and iPads | Wi‑Fi airtime, about 1 Mbit/s each | The device limit above, priority marking, lighter sound only under strain |
 | 📶 A weaker or busier Wi‑Fi | A lower clean amount | The silent test lowers the limit; live checks hold new devices back |
 | 🎼 Sound quality | Bandwidth | Lossless by default; fewer bits only for a device that can't keep up, and back after 30 calm seconds |
 
@@ -475,6 +479,9 @@ Updated with every change.
   black and white, and the iPhone and iPad page and these pictures use Apple's system blue, black,
   white and grey.
 - Pictures for this page come from the app itself (`SOUNDMAXXING_DEMO`, with example devices).
+- Every picture and diagram on this page has its heading. The timing picture shows its time scale
+  (0 to 300 ms) and each device's own delay, and the microphone picture shows the question as it
+  looks now; question windows fit their content exactly.
 - Lip sync for video, for everyone: the driver (`Driver/`) ships inside the app, Options > Lip Sync for
   Video installs it with one password prompt, the installer offers it, uninstalling removes it, and
   its volume follows the Mac speakers' own curve.

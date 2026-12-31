@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="880" height="330" viewBox="0 0 880 330" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="356" viewBox="0 0 900 356" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
   <title>How SoundMaxxing lines up every device</title>
   <defs>
     <linearGradient id="wait" x1="0" x2="1">
@@ -28,6 +28,7 @@
   <rect x="230" y="52" width="568" height="28" rx="6" fill="url(#wait)"/>
   <text x="246" y="71" class="wait-text">waits 284 ms</text>
   <rect x="798" y="52" width="32" height="28" rx="6" fill="url(#own)"/>
+  <text x="788" y="71" class="wait-text" text-anchor="end" style="fill:#0a84ff">16 ms</text>
 
   <!-- JBL Flip 6: about 200 ms -->
   <text x="20" y="122" class="label">Bluetooth speaker</text>
@@ -50,9 +51,14 @@
   <rect x="530" y="208" width="300" height="28" rx="6" fill="url(#own)"/>
   <text x="546" y="227" class="bar-text">Wi-Fi and the phone, 150 ms</text>
 
+  <!-- time scale: the shared delay, from capture to every device being heard -->
+  <text x="230" y="292" class="small" text-anchor="middle">0 ms</text>
+  <text x="830" y="292" class="small" text-anchor="middle" style="font-weight:600; fill:#0a84ff">300 ms</text>
+  <line x1="262" y1="287" x2="790" y2="287" stroke="#808a96" stroke-width="1" stroke-dasharray="2 4"/>
+
   <!-- legend -->
-  <rect x="230" y="292" width="16" height="16" rx="4" fill="url(#wait)"/>
-  <text x="254" y="305" class="small">SoundMaxxing holds the sound back</text>
-  <rect x="520" y="292" width="16" height="16" rx="4" fill="url(#own)"/>
-  <text x="544" y="305" class="small">the device's own delay (reported or measured)</text>
+  <rect x="230" y="318" width="16" height="16" rx="4" fill="url(#wait)"/>
+  <text x="254" y="331" class="small">SoundMaxxing holds the sound back</text>
+  <rect x="520" y="318" width="16" height="16" rx="4" fill="url(#own)"/>
+  <text x="544" y="331" class="small">the device's own delay (reported or measured)</text>
 </svg>
