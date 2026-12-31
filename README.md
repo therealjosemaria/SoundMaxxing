@@ -11,11 +11,12 @@
 </p>
 
 <p align="center">
-  <a href="#install">Install in two steps</a> ·
   <a href="#features">Features</a> ·
   <a href="#how-it-compares">How it compares</a> ·
-  <a href="#load-test">Load test</a> ·
-  <a href="#how-it-works">How it works</a>
+  <a href="#install">Install in two steps</a> ·
+  <a href="#use">Use</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#load-test">Load test</a>
 </p>
 
 <p align="center">
@@ -23,6 +24,11 @@
 </p>
 
 ## Features
+
+<p align="center">
+  <img src="docs/images/menu-bar.png" width="480" alt="The SoundMaxxing icon in the menu bar, circled in red, between Wi-Fi and Control Center"><br>
+  It lives in the menu bar (circled) and the Dock. Click it and its panel opens:
+</p>
 
 <table>
   <tr>
@@ -61,6 +67,13 @@
   </tr>
 </table>
 
+<p align="center">
+  <img src="docs/images/timing.svg" width="820" alt="Each device is fed early by its own delay, so all of them play the same moment together">
+</p>
+
+Every device plays the same moment of the song: SoundMaxxing holds the sound back by just the right
+amount for each one, from what it reports (or what the microphone measured).
+
 ### 🎬 Lip sync for video
 
 <table>
@@ -77,13 +90,6 @@ to match. Measured with Apple's own video machinery (what Safari uses): the soun
 its picture. Turn it on in **Options > Lip Sync for Video**; it adds a small audio driver once (your
 Mac asks for its password).
 
-<p align="center">
-  <img src="docs/images/timing.svg" width="820" alt="Each device is fed early by its own delay, so all of them play the same moment together">
-</p>
-
-Every device plays the same moment of the song: SoundMaxxing holds the sound back by just the right
-amount for each one, from what it reports (or what the microphone measured).
-
 **And under the hood**
 
 - 🎼 Lossless sound to iPhones and iPads, with high-quality sample rate conversion everywhere.
@@ -95,6 +101,15 @@ amount for each one, from what it reports (or what the microphone measured).
 - 🔵 Paired Bluetooth speakers show up even when disconnected; ticking one connects it.
 - 🖥️ In the Dock and the menu bar, with a command line (`soundmaxxing`); built with Xcode, also a
   **Multi-Speaker** switch for Control Center on macOS 26.
+
+## Why
+
+- Spotify on a Mac can't list Bluetooth speakers. They aren't Spotify Connect devices, so Spotify
+  just plays through the Mac's sound output.
+- macOS can combine outputs into a "Multi-Output Device", but every speaker has its own delay
+  (a Bluetooth speaker is about 100 ms behind the Mac's speakers, a TV more), so they echo, and the
+  volume keys stop working.
+- SoundMaxxing plays the sound itself, on every speaker, on one shared timeline.
 
 ## How it compares
 
@@ -117,15 +132,6 @@ SoundMaxxing is for the speakers around you: what the Mac can play to, plus the 
 already in the room, lined up without fiddling. If you have AirPlay or Sonos speakers, Airfoil or
 AudioSync can reach them and SoundMaxxing can't.
 
-## Why
-
-- Spotify on a Mac can't list Bluetooth speakers. They aren't Spotify Connect devices, so Spotify
-  just plays through the Mac's sound output.
-- macOS can combine outputs into a "Multi-Output Device", but every speaker has its own delay
-  (a Bluetooth speaker is about 100 ms behind the Mac's speakers, a TV more), so they echo, and the
-  volume keys stop working.
-- SoundMaxxing plays the sound itself, on every speaker, on one shared timeline.
-
 ## Install
 
 **Two steps, free:**
@@ -138,9 +144,10 @@ AudioSync can reach them and SoundMaxxing can't.
 
 2. Paste it in Terminal (⌘Space, type Terminal, Return) and press Return.
 
-It downloads SoundMaxxing (one app for Apple silicon and Intel Macs), puts it in Applications and in
-the Dock, opens it, and offers lip sync for video (your Mac password, once). Nothing to build, no
-developer tools, no account. Run it again any time to update. Needs macOS 14.2 or later.
+It downloads SoundMaxxing (a Universal app: native on Apple silicon, and it runs on Intel Macs too),
+puts it in Applications and in the Dock, opens it, and offers lip sync for video (your Mac password,
+once). Nothing to build, no developer tools, no account. Run it again any time to update. Needs
+macOS 14.2 or later.
 
 **Or by hand**, from a copy of this repository:
 
@@ -173,13 +180,9 @@ driver (your Mac asks for its password), Dock icon, login item, settings and per
 
 ## Use
 
-Click SoundMaxxing in the Dock (or the speaker icon in the menu bar): its panel opens under the menu
-bar icon. Turn on **Multi-Speaker** and tick the speakers you want. Each one has its own volume
-slider. If they ever sound out of step, click **Sync**.
-
-<p align="center">
-  <img src="docs/images/menu-bar.png" width="480" alt="The SoundMaxxing icon in the menu bar, circled in red, between Wi-Fi and Control Center">
-</p>
+Click SoundMaxxing in the Dock, or its icon in the menu bar ([where it is](#features)): its panel
+opens under the menu bar icon. Turn on **Multi-Speaker** and tick the speakers you want. Each one has
+its own volume slider. If they ever sound out of step, click **Sync**.
 
 macOS asks for permissions the first time:
 
@@ -218,7 +221,7 @@ In a build made with Xcode (see [Install](#install)): open Control Center, click
 search for "SoundMaxxing" and drag **Multi-Speaker** in. macOS doesn't let apps add items inside its
 own Bluetooth menu, so this is the closest option.
 
-## Command line
+### Command line
 
 The app's binary also takes commands:
 
@@ -488,7 +491,12 @@ Updated with every change.
   the app's old permissions so macOS asks again cleanly. If the download isn't there, it builds from
   source as before.
 - The live demo page is gone; the two lip-sync screenshots show it.
-- Use: a picture of the menu bar with SoundMaxxing's icon circled, so it's easy to find.
+- This page reads front to back: pictures first (the menu bar with SoundMaxxing's icon circled, then
+  the panel, phones, Sync, lip sync), then why and how it compares, install and uninstall, use (with
+  the command line), how it works, the load test and the limits.
+- Checked for macOS's "Support Ending for Intel-Based Apps" notice: every part (the app, its lip-sync
+  driver, the Control Center switch) has Apple silicon code, so it runs natively and the notice
+  doesn't apply. It appeared once here because a test ran the download's Intel half on purpose.
 
 **Next**
 
