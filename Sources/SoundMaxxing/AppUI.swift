@@ -575,6 +575,7 @@ final class AppModel: ObservableObject {
 
 struct PanelView: View {
     @ObservedObject var model: AppModel
+    @State private var showingOptions = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -644,34 +645,19 @@ struct PanelView: View {
 
             Divider().padding(.horizontal, 14).padding(.vertical, 6)
             HStack {
-                Menu {
-                    Menu("Fine-Tune Timing") {
-                        ForEach((model.speakers + model.pages).filter { $0.ticked && $0.available }) { row in
-                            Menu(row.name) {
-                                Button("Play 10 ms Later") { model.shift(row.id, by: 10) }
-                                Button("Play 1 ms Later") { model.shift(row.id, by: 1) }
-                                Button("Play 1 ms Earlier") { model.shift(row.id, by: -1) }
-                                Button("Play 10 ms Earlier") { model.shift(row.id, by: -10) }
-                            }
-                        }
-                        Divider()
-                        Button("Reset Timing", action: model.resetTiming)
-                    }
-                    Toggle("Ask Before Using the Microphone", isOn: Binding(get: { model.askBeforeMicrophone }, set: { model.setAskBeforeMicrophone($0) }))
-                    Toggle("Open at Login", isOn: Binding(get: { model.openAtLogin }, set: { model.setOpenAtLogin($0) }))
-                    Toggle("Lip Sync for Video", isOn: Binding(get: { model.lipSyncOn }, set: { model.setLipSync($0) }))
-                    if !Settings.allowedPages.isEmpty { Button("Forget iPhones and iPads…", action: model.forgetPages) }
-                    Divider()
-                    Button("Uninstall SoundMaxxing…", action: model.uninstall)
-                } label: {
-                    Image(systemName: "ellipsis.circle")
+                // Options open in a popover, not a menu: a menu from this panel didn't appear at all when
+                // the panel was on a second display.
+                Button { showingOptions.toggle() } label: {
+                    Image(systemName: "ellipsis.circle").frame(width: 22, height: 22).contentShape(Rectangle())
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
+                .buttonStyle(.borderless)
                 .help("Options")
+                .accessibilityLabel("Options")
+                .popover(isPresented: $showingOptions, arrowEdge: .bottom) {
+                    OptionsView(model: model) { showingOptions = false }
+                }
                 Spacer()
-                Button(action: model.quit) { Image(systemName: "power") }
+                Button(action: model.quit) { Image(systemName: "power").frame(width: 22, height: 22).contentShape(Rectangle()) }
                     .buttonStyle(.borderless)
                     .keyboardShortcut("q")
                     .help("Quit")
@@ -845,6 +831,95 @@ private struct DeviceRowView<Extra: View>: View {
 
 /// Adds an iPhone or iPad: a plus in the same place as the devices' icons. The question mark on the
 /// right shows how many can play at once on this network.
+/// The options, laid out like a menu: a row per option, a checkmark for the ones that are on, and Fine-Tune
+/// Timing as a second page. Choosing one closes it, as a menu would.
+private struct OptionsView: View {
+    @ObservedObject var model: AppModel
+    let close: () -> Void
+    @State private var timing = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if timing { timingPage } else { mainPage }
+        }
+        .padding(5)
+        .frame(width: 286)
+    }
+
+    @ViewBuilder private var mainPage: some View {
+        OptionRow(title: "Fine-Tune Timing", more: true) { timing = true }
+        OptionRow(title: "Ask Before Using the Microphone", checked: model.askBeforeMicrophone) {
+            close(); model.setAskBeforeMicrophone(!model.askBeforeMicrophone)
+        }
+        OptionRow(title: "Open at Login", checked: model.openAtLogin) { close(); model.setOpenAtLogin(!model.openAtLogin) }
+        OptionRow(title: "Lip Sync for Video", checked: model.lipSyncOn) { close(); model.setLipSync(!model.lipSyncOn) }
+        if !Settings.allowedPages.isEmpty {
+            OptionRow(title: "Forget iPhones and iPads…") { close(); model.forgetPages() }
+        }
+        Divider().padding(.horizontal, 8).padding(.vertical, 4)
+        OptionRow(title: "Uninstall SoundMaxxing…") { close(); model.uninstall() }
+    }
+
+    @ViewBuilder private var timingPage: some View {
+        OptionRow(title: "Fine-Tune Timing", back: true) { timing = false }
+        Text("Play a speaker earlier (−) or later (+), in ms.")
+            .font(.system(size: 11)).foregroundStyle(.secondary)
+            .padding(.horizontal, 10).padding(.bottom, 6)
+        let playing = (model.speakers + model.pages).filter { $0.ticked && $0.available }
+        if playing.isEmpty {
+            Text("Nothing is playing.").font(.system(size: 12)).foregroundStyle(.secondary).padding(.horizontal, 10).padding(.bottom, 6)
+        }
+        ForEach(playing) { row in
+            HStack(spacing: 4) {
+                Text(row.name).font(.system(size: 12)).lineLimit(1)
+                Spacer(minLength: 6)
+                ForEach([-10, -1, 1, 10], id: \.self) { ms in
+                    Button(ms > 0 ? "+\(ms)" : "−\(-ms)") { model.shift(row.id, by: Double(ms)) }
+                        .buttonStyle(.bordered).controlSize(.small)
+                        .help("Play \(abs(ms)) ms \(ms > 0 ? "later" : "earlier")")
+                }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 3)
+        }
+        Divider().padding(.horizontal, 8).padding(.vertical, 4)
+        OptionRow(title: "Reset Timing") { close(); model.resetTiming() }
+    }
+}
+
+/// One option, highlighted under the pointer in the accent colour like a menu item.
+private struct OptionRow: View {
+    let title: String
+    var checked: Bool? = nil
+    var more = false
+    var back = false
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Group {
+                    if back { Image(systemName: "chevron.left") } else if checked == true { Image(systemName: "checkmark") }
+                }
+                .font(.system(size: 11, weight: .semibold))
+                .frame(width: 14)
+                Text(title).font(.system(size: 13, weight: back ? .semibold : .regular))
+                Spacer(minLength: 8)
+                if more { Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)) }
+            }
+            .foregroundStyle(hovering ? Color.white : Color.primary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 6).fill(hovering ? Color.accentColor : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(checked == true ? .isSelected : [])
+    }
+}
+
 private struct AddRow: View {
     let action: () -> Void
     let limit: Int
@@ -921,7 +996,7 @@ final class FloatingAlert: NSObject {
         open.append(alert)
         let view = AlertView(icon: icon ?? NSApp.applicationIconImage, title: title, message: message, accessory: accessory,
                              buttons: buttons) { [weak alert] choice in alert?.choose(choice) }
-        let host = NSHostingView(rootView: view)
+        let host = FirstClickHostingView(rootView: view)
         host.frame.size = host.fittingSize
         alert.panel.contentView = host
         alert.panel.setContentSize(host.fittingSize)
@@ -933,6 +1008,10 @@ final class FloatingAlert: NSObject {
         }
         alert.panel.orderFrontRegardless()
         alert.panel.makeKey()
+        // A popover or menu closing just now can take the focus back: take it again once it's gone.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak alert] in
+            if let panel = alert?.panel, panel.isVisible { panel.makeKey() }
+        }
     }
 
     private func choose(_ choice: Int) {
@@ -940,6 +1019,11 @@ final class FloatingAlert: NSObject {
         Self.open.removeAll { $0 === self }
         handler(choice)
     }
+}
+
+/// Takes a click even while its window isn't the focused one, so a button never needs a second click.
+private final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 /// The alert's window: floating, on every Space, and usable without activating the app.

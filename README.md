@@ -507,6 +507,9 @@ Updated with every change.
   Recording itself and starts once it's allowed (the panel says so meanwhile), and lists Bluetooth
   speakers once Bluetooth is allowed. Before, everything waited for the answer.
 - Surround says why when it can't measure (no microphone, or not allowed).
+- Options (⋯) opens in a popover laid out like a menu, with Fine-Tune Timing as its second page (−10,
+  −1, +1, +10 ms per speaker). A real menu from the panel didn't appear at all when the panel was on a
+  second display. Checked on both displays by clicking every option; the questions take the first click.
 - Permission texts say what each one is for, in a line: sound recording plays the Mac's sound on every
   speaker in sync (nothing is saved); Bluetooth finds and connects speakers; the microphone syncs them
   and evens out their volume.
