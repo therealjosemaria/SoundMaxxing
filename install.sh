@@ -15,7 +15,7 @@ set -euo pipefail
 REPO="therealjosemaria/SoundMaxxing"
 APP="/Applications/SoundMaxxing.app"
 SUPPORT="$HOME/Library/Application Support/SoundMaxxing"
-step() { printf '\n\033[1m%s\033[0m\n' "$*"; }
+step() { printf '%s\n' "$*"; }
 fail() { printf '\n\033[1;31m%s\033[0m\n' "$*" >&2; exit 1; }
 
 # macOS 14.2 or later.
@@ -74,7 +74,7 @@ before=$( [[ -d "$APP" ]] && requirement || true)
 if [[ -n "${SOUNDMAXXING_BUILD:-}" ]]; then
   build_from_source
 else
-  step "Downloading SoundMaxxing..."
+  step "Downloading SoundMaxxing…"
   install_release || { echo "The download didn't work, so it builds SoundMaxxing here instead."; build_from_source; }
 fi
 # macOS ties permissions to the app it approved (for a download like this one, that exact copy). When the
@@ -106,23 +106,43 @@ fi
 # someone to answer; SOUNDMAXXING_NO_LIPSYNC=1 skips it.
 DRIVER=/Library/Audio/Plug-Ins/HAL/SoundMaxxing.driver
 BUNDLED="$APP/Contents/Library/LipSync/SoundMaxxing.driver"
+driver_version() { /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$1/Contents/Info.plist" 2>/dev/null; }  # bumped when it changes
 if [[ -z "${SOUNDMAXXING_NO_LIPSYNC:-}" ]] && { true < /dev/tty; } 2>/dev/null; then
   question=""
   if [[ ! -d "$DRIVER" ]]; then
-    question="Add lip sync for video? It adds a small audio driver and asks for your Mac password once. [Y/n] "
-  elif ! cmp -s "$DRIVER/Contents/MacOS/SoundMaxxingDriver" "$BUNDLED/Contents/MacOS/SoundMaxxingDriver"; then
-    question="Update the lip-sync driver too? It asks for your Mac password once. [Y/n] "
+    question="Add lip sync for video? It asks for your Mac password once. [Y/n] "
+  elif [[ "$(driver_version "$DRIVER")" != "$(driver_version "$BUNDLED")" ]]; then
+    question="Update lip sync for video? It asks for your Mac password once. [Y/n] "
   fi
   if [[ -n "$question" ]]; then
-    printf '\n%s' "$question"
+    printf '%s' "$question"
     read -r answer < /dev/tty || answer=n
     if [[ ! "$answer" =~ ^[Nn] ]]; then
-      "$APP/Contents/MacOS/SoundMaxxing" lipsync install \
-        || echo "Skipped. Turn it on later in the panel: Options > Lip Sync for Video."
+      "$APP/Contents/MacOS/SoundMaxxing" lipsync install >/dev/null 2>&1 \
+        || echo "Lip sync wasn't added. It's in the panel too: Options > Lip Sync for Video."
     fi
   fi
 fi
 
-step "SoundMaxxing is installed."
-echo "It's in your Applications folder and the Dock; its panel opens from the menu bar."
-echo "macOS asks for sound recording and Bluetooth: click Allow."
+# Done: one line, and where it is as a picture in terminals that can show one (iTerm2, WezTerm, VS Code,
+# kitty, Ghostty; not macOS's Terminal). Its panel has opened under its menu bar icon by now.
+printf '\033[1m✓ SoundMaxxing is ready, in your menu bar.\033[0m\n'
+kind=""
+case "${TERM_PROGRAM:-}" in iTerm.app|WezTerm|vscode) kind=inline ;; ghostty) kind=kitty ;; esac
+[[ -n "${KITTY_WINDOW_ID:-}" ]] && kind=kitty
+[[ -n "${TMUX:-}" ]] && kind=""
+if [[ -n "$kind" ]] && picture=$(curl -fsSL "https://raw.githubusercontent.com/$REPO/main/docs/images/menu-bar.png" | base64 | tr -d '\n') \
+  && [[ -n "$picture" ]]; then
+  if [[ "$kind" == inline ]]; then
+    printf '\033]1337;File=inline=1;width=320px;preserveAspectRatio=1:%s\a\n' "$picture"
+  else
+    first=1
+    while [[ -n "$picture" ]]; do
+      chunk=${picture:0:4096}; picture=${picture:4096}
+      more=1; [[ -n "$picture" ]] || more=0
+      if [[ -n "$first" ]]; then printf '\033_Ga=T,f=100,m=%s;%s\033\\' "$more" "$chunk"; first=""
+      else printf '\033_Gm=%s;%s\033\\' "$more" "$chunk"; fi
+    done
+    printf '\n'
+  fi
+fi

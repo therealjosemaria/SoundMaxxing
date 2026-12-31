@@ -1,3 +1,4 @@
+import CoreBluetooth
 import Foundation
 import IOBluetooth
 
@@ -11,6 +12,10 @@ struct PairedSpeaker {
 }
 
 enum Bluetooth {
+    /// Whether macOS lets SoundMaxxing use Bluetooth. Until its question is answered, reading the paired
+    /// devices waits for the answer, so the panel reads them only once it's allowed.
+    static var allowed: Bool { CBManager.authorization == .allowedAlways }
+
     static func disconnectedSpeakers() -> [PairedSpeaker] {
         let paired = (IOBluetoothDevice.pairedDevices() as? [IOBluetoothDevice]) ?? []
         return paired.compactMap { device in

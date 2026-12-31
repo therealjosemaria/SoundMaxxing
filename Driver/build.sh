@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds SoundMaxxing's lip-sync output (SoundMaxxing.driver) into ../build. The main build.sh runs this
-# and puts the driver inside the app, which installs it when you turn on lip sync.
+# and puts the driver inside the app, which installs it when you turn on lip sync. Bump CFBundleVersion in
+# Info.plist whenever the driver changes: install.sh offers the update by that number.
 set -euo pipefail
 cd "$(dirname "$0")"
 

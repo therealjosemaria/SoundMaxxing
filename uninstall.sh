@@ -18,6 +18,7 @@ else
   # The app is already gone: clean up what it left.
   pkill -x SoundMaxxing 2>/dev/null
   defaults delete "$ID" >/dev/null 2>&1
+  defaults delete local.speakersync.SpeakerSync >/dev/null 2>&1  # its earlier name
   tccutil reset All "$ID" >/dev/null 2>&1
   rm -rf "$HOME/Library/Application Support/SoundMaxxing"
   if [[ -d /Library/Audio/Plug-Ins/HAL/SoundMaxxing.driver ]]; then

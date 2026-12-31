@@ -14,13 +14,4 @@ if UserDefaults.standard.persistentDomain(forName: currentDomain) == nil,
     UserDefaults.standard.setPersistentDomain(earlier, forName: currentDomain)
 }
 
-// When the menu bar is full (a MacBook's notch leaves little room), macOS hides the icons that don't fit,
-// starting with the leftmost, and a newly started app's icon goes leftmost. So unless it was moved by hand
-// (⌘-drag), SoundMaxxing's icon starts right next to Control Center's, where it's the last to be hidden.
-// The position is how far from the screen's right edge, as macOS stores it when an icon is ⌘-dragged.
-let iconPositionKey = "NSStatusItem Preferred Position Item-0"
-if UserDefaults.standard.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "")?[iconPositionKey] == nil {
-    UserDefaults.standard.set(195, forKey: iconPositionKey)
-}
-
 SoundMaxxingApp.main()

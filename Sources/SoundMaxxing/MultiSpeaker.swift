@@ -234,6 +234,24 @@ final class MultiSpeaker {
     }
 
     private func startEngine() -> String? {
+        // macOS's System Audio Recording permission: asked first, and the capture starts once it's
+        // answered, instead of macOS's own question at the start freezing the panel meanwhile.
+        switch AudioCapturePermission.status {
+        case .denied:
+            return EngineError.capture.localizedDescription
+        case .unknown:
+            problem = "Allow System Audio Recording to start."
+            if Thread.isMainThread, !AudioCapturePermission.isAsking {
+                AudioCapturePermission.request { [weak self] granted in
+                    guard let self, Settings.wantsActive else { return }
+                    self.problem = granted ? self.startEngine() : EngineError.capture.localizedDescription
+                    self.onStateChanged?()
+                }
+            }
+            return nil
+        case .allowed:
+            break
+        }
         assignStartingLevels()
         let hidden = speakerHiddenMs()
         lock.lock()

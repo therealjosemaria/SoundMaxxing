@@ -420,8 +420,9 @@ On an older router, 2.4 GHz or a weak signal, expect a lower limit: the test abo
   adds about 3 ms.
 - The app isn't notarized. The Terminal line installs it without questions; a copy downloaded with a
   browser needs **Open Anyway** once, in System Settings > Privacy & Security.
-- macOS hides menu bar icons that don't fit (a MacBook's notch leaves little room), with no overflow
-  menu. SoundMaxxing's icon starts next to Control Center to stay visible. On macOS 26 and earlier,
+- macOS hides menu bar icons that don't fit (a MacBook's notch leaves little room), leftmost first,
+  with no overflow menu. SoundMaxxing's icon starts where macOS puts new icons, on the left; ⌘-drag it
+  next to Control Center to keep it visible. On macOS 26 and earlier,
   `defaults -currentHost write -globalDomain NSStatusItemSpacing -int 8` and
   `defaults -currentHost write -globalDomain NSStatusItemSelectionPadding -int 6`, then logging out and
   in, fit more icons (`defaults -currentHost delete -globalDomain NSStatusItemSpacing` and
@@ -457,8 +458,7 @@ Updated with every change.
   volume; 48 dB sliders.
 - No sound slips out of the Mac undelayed while the capture restarts.
 - A Bluetooth speaker's measured timing survives restarting SoundMaxxing.
-- The menu bar icon starts next to Control Center's, so it's the last to be hidden when the menu bar
-  is full (macOS hides what doesn't fit, leftmost first; a MacBook's notch leaves little room).
+- The menu bar icon starts where macOS puts every new app's icon, on the left of the others.
   ⌘-drag moves it anywhere, and macOS remembers.
 - Renamed from Speaker Sync to SoundMaxxing; settings and paired iPhones and iPads carry over.
 - In the Dock: clicking it (or opening the app) opens the panel; at login it stays in the menu bar.
@@ -497,6 +497,21 @@ Updated with every change.
 - Checked for macOS's "Support Ending for Intel-Based Apps" notice: every part (the app, its lip-sync
   driver, the Control Center switch) has Apple silicon code, so it runs natively and the notice
   doesn't apply. It appeared once here because a test ran the download's Intel half on purpose.
+
+- Every button works, whatever app is in front: the ones that ask something (Sync and Surround's
+  microphone question, **+**, Forget…, Uninstall…, an iPhone asking to play) open their question in a
+  window that shows over any app and takes the first click. An ordinary alert stayed hidden while
+  another app was in front, so those buttons seemed to do nothing. Each button in the panel and the
+  Options menu was clicked to check it.
+- macOS's permission questions no longer freeze the panel: SoundMaxxing asks for System Audio
+  Recording itself and starts once it's allowed (the panel says so meanwhile), and lists Bluetooth
+  speakers once Bluetooth is allowed. Before, everything waited for the answer.
+- Surround says why when it can't measure (no microphone, or not allowed).
+- Shorter permission texts that say what each permission is for.
+- The installer says less: one line when it's done, plus the menu bar picture in terminals that show
+  pictures (iTerm2, WezTerm, VS Code, kitty, Ghostty). It offers a lip-sync update only when the
+  driver changed.
+- Uninstalling also removes the settings from the earlier name, so a new install starts fresh.
 
 **Next**
 

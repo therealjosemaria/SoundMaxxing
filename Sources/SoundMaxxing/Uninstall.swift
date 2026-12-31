@@ -15,6 +15,8 @@ enum Uninstaller {
         _ = LipSyncOutput.uninstall()  // macOS asks for the password if the driver is installed
         removeFromDock()
         UserDefaults.standard.removePersistentDomain(forName: bundleID)
+        // Also the settings from its earlier name, which a new install would otherwise bring back.
+        UserDefaults.standard.removePersistentDomain(forName: "local.speakersync.SpeakerSync")
         UserDefaults.standard.synchronize()
         if let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
             try? FileManager.default.removeItem(at: support.appendingPathComponent("SoundMaxxing"))

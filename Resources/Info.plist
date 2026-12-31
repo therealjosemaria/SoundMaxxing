@@ -19,16 +19,16 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.0</string>
+	<string>1.0.1</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>2</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>13.0</string>
 	<key>NSAudioCaptureUsageDescription</key>
-	<string>SoundMaxxing sends your Mac's sound to the iPhones and iPads you tick.</string>
+	<string>To play your Mac's sound on all your speakers at once.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>SoundMaxxing lists your paired Bluetooth speakers and connects them when you tick them.</string>
+	<string>To show your Bluetooth speakers and connect the ones you tick.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>SoundMaxxing listens for about a second to line up your speakers, then turns the microphone off. Nothing is recorded or saved.</string>
+	<string>To line up your speakers: it listens for a second, then turns off. Nothing is recorded.</string>
 </dict>
 </plist>

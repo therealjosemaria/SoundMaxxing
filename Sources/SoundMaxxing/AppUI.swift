@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import CoreAudio
 import CoreImage
 import ServiceManagement
@@ -140,8 +141,11 @@ final class AppModel: ObservableObject {
         followVolumeDevice()
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.maintain() }
         maintain()
-        // Ask for Bluetooth access now rather than the first time the panel opens.
-        DispatchQueue.global(qos: .utility).async { _ = Bluetooth.disconnectedSpeakers() }
+        // Asks for Bluetooth now, off the main thread (macOS waits for the answer), then shows paired speakers.
+        DispatchQueue.global(qos: .utility).async {
+            _ = Bluetooth.disconnectedSpeakers()
+            DispatchQueue.main.async { [weak self] in self?.refresh() }
+        }
     }
 
     /// The panel with example devices, for the README's pictures (SOUNDMAXXING_DEMO). Nothing is connected
@@ -225,7 +229,7 @@ final class AppModel: ObservableObject {
                       available: true, isPage: false, interrupted: false, paired: nil)
         }
         let connected = Set(devices.map(\.uid))
-        for paired in Bluetooth.disconnectedSpeakers() where !connected.contains(paired.outputUID) {
+        for paired in (Bluetooth.allowed ? Bluetooth.disconnectedSpeakers() : []) where !connected.contains(paired.outputUID) {
             rows.append(DeviceRow(id: paired.outputUID, name: paired.name, symbol: "hifispeaker", ticked: ticked.contains(paired.outputUID),
                                   available: false, isPage: false, interrupted: false, paired: paired))
         }
@@ -347,7 +351,13 @@ final class AppModel: ObservableObject {
     func surroundNow() {
         guard working == nil else { return }
         withMicrophone { allowed in
-            guard allowed else { return }
+            // Without the microphone there's nothing to measure: say so on the button.
+            guard allowed else {
+                let blocked = [.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: .audio))
+                return self.show(.surround, .partly(Microphone.uid() == nil ? "Surround needs a microphone."
+                    : blocked ? "Surround needs the microphone: System Settings > Privacy & Security > Microphone."
+                    : "Surround needs the microphone."))
+            }
             self.run(.surround) { try self.engine.surroundBalance() }
         }
     }
@@ -374,15 +384,21 @@ final class AppModel: ObservableObject {
                 switch result {
                 case .success(let lines):
                     let unheard = lines.filter { $0.hasSuffix("couldn't hear it") }
-                    self.outcome = (action, unheard.isEmpty ? .done : .partly(lines.joined(separator: "\n")))
+                    self.show(action, unheard.isEmpty ? .done : .partly(lines.joined(separator: "\n")))
                 case .failure(let error):
-                    self.outcome = (action, .partly(error.localizedDescription))
+                    self.show(action, .partly(error.localizedDescription))
                 }
                 self.refresh()
-                self.outcomeTimer?.invalidate()
-                self.outcomeTimer = Timer.scheduledTimer(withTimeInterval: 4, repeats: false) { [weak self] _ in self?.outcome = nil }
             }
         }
+    }
+
+    /// Shows how it went on the action's button for a few seconds (a check, or an orange mark with the
+    /// detail on hover).
+    private func show(_ action: Action, _ result: Outcome) {
+        outcome = (action, result)
+        outcomeTimer?.invalidate()
+        outcomeTimer = Timer.scheduledTimer(withTimeInterval: 4, repeats: false) { [weak self] _ in self?.outcome = nil }
     }
 
     /// Asks before using the microphone, unless Always Allow was chosen. macOS also asks, once.
@@ -884,44 +900,120 @@ private struct VolumeSlider: View {
     }
 }
 
-/// An alert that doesn't block the app (a blocking one hidden behind other windows froze the panel).
+/// A question in a small window of its own, like an alert. It never blocks the app (a blocking alert hidden
+/// behind other windows froze the panel), and it's a panel that doesn't need SoundMaxxing in front: macOS
+/// doesn't let an app bring itself forward while you're in another one, and an ordinary alert window then
+/// stayed hidden, so the buttons that ask something (Sync, Surround, +, Uninstall…) seemed to do nothing.
+/// It opens on the screen you're using, takes the first click, and Return and Escape work.
 final class FloatingAlert: NSObject {
     private static var open: [FloatingAlert] = []
-    private let alert = NSAlert()
+    private let panel = AlertPanel()
     private let handler: (Int) -> Void
 
-    private init(_ title: String, _ message: String, _ buttons: [String], _ icon: NSImage?, _ accessory: NSView?,
-                 _ handler: @escaping (Int) -> Void) {
+    private init(_ handler: @escaping (Int) -> Void) {
         self.handler = handler
         super.init()
-        alert.messageText = title
-        alert.informativeText = message
-        if let icon { alert.icon = icon }
-        alert.accessoryView = accessory
-        for (index, title) in buttons.enumerated() {
-            let button = alert.addButton(withTitle: title)
-            button.tag = index
-            button.target = self
-            button.action = #selector(pressed(_:))
-        }
-        alert.layout()
     }
 
     static func show(title: String, message: String, buttons: [String], icon: NSImage? = nil, accessory: NSView? = nil,
                      handler: @escaping (Int) -> Void) {
-        let floating = FloatingAlert(title, message, buttons, icon, accessory, handler)
-        open.append(floating)
-        let window = floating.alert.window
-        window.level = .floating
-        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        window.center()
-        if #available(macOS 14.0, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
-        window.makeKeyAndOrderFront(nil)
+        let alert = FloatingAlert(handler)
+        open.append(alert)
+        let view = AlertView(icon: icon ?? NSApp.applicationIconImage, title: title, message: message, accessory: accessory,
+                             buttons: buttons) { [weak alert] choice in alert?.choose(choice) }
+        let host = NSHostingView(rootView: view)
+        host.frame.size = host.fittingSize
+        alert.panel.contentView = host
+        alert.panel.setContentSize(host.fittingSize)
+        // On the screen with the pointer, a little above the middle, like macOS's own alerts.
+        let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
+        if let area = screen?.visibleFrame {
+            let size = alert.panel.frame.size
+            alert.panel.setFrameOrigin(NSPoint(x: area.midX - size.width / 2, y: area.midY - size.height / 2 + area.height / 8))
+        }
+        alert.panel.orderFrontRegardless()
+        alert.panel.makeKey()
     }
 
-    @objc private func pressed(_ sender: NSButton) {
-        alert.window.orderOut(nil)
+    private func choose(_ choice: Int) {
+        panel.orderOut(nil)
         Self.open.removeAll { $0 === self }
-        handler(sender.tag)
+        handler(choice)
     }
+}
+
+/// The alert's window: floating, on every Space, and usable without activating the app.
+private final class AlertPanel: NSPanel {
+    init() {
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 260, height: 160),
+                   styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel], backing: .buffered, defer: false)
+        titleVisibility = .hidden
+        titlebarAppearsTransparent = true
+        isMovableByWindowBackground = true
+        [.closeButton, .miniaturizeButton, .zoomButton].forEach { standardWindowButton($0)?.isHidden = true }
+        level = .floating
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+    }
+
+    override var canBecomeKey: Bool { true }
+}
+
+/// Laid out like a macOS alert: the icon, the question in bold, a line under it, and the buttons stacked,
+/// the first one the default (Return). Escape picks Cancel, Don't Allow or Done.
+private struct AlertView: View {
+    let icon: NSImage
+    let title: String
+    let message: String
+    let accessory: NSView?
+    let buttons: [String]
+    let choose: (Int) -> Void
+
+    var body: some View {
+        let cancel = buttons.lastIndex { ["Cancel", "Don't Allow", "Done"].contains($0) }
+        VStack(spacing: 10) {
+            if icon.isTemplate {
+                Image(nsImage: icon).resizable().scaledToFit().frame(width: 34, height: 34).foregroundStyle(Color.accentColor)
+                    .padding(.bottom, 2)
+            } else {
+                Image(nsImage: icon).resizable().scaledToFit().frame(width: 56, height: 56)
+            }
+            Text(title).font(.system(size: 13, weight: .semibold)).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            if !message.isEmpty {
+                Text(message).font(.system(size: 11)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let accessory {
+                Hosted(view: accessory).frame(width: accessory.frame.width, height: accessory.frame.height)
+            }
+            VStack(spacing: 6) {
+                ForEach(Array(buttons.enumerated()), id: \.offset) { index, name in
+                    let button = Button { choose(index) } label: { Text(name).frame(maxWidth: .infinity) }
+                        .controlSize(.large)
+                    if index == 0 {
+                        button.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    } else if index == cancel {
+                        button.buttonStyle(.bordered).keyboardShortcut(.cancelAction)
+                    } else {
+                        button.buttonStyle(.bordered)
+                    }
+                }
+            }
+            .padding(.top, 4)
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 20)
+        .padding(.bottom, 16)
+        .frame(width: max(260, (accessory?.frame.width ?? 0) + 40))
+        .ignoresSafeArea()  // the hidden title bar adds no space above the icon
+    }
+}
+
+/// An AppKit view (the QR code) inside the alert.
+private struct Hosted: NSViewRepresentable {
+    let view: NSView
+    func makeNSView(context: Context) -> NSView { view }
+    func updateNSView(_ nsView: NSView, context: Context) {}
 }
