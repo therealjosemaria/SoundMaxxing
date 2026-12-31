@@ -118,24 +118,48 @@ Mac asks for its password).
 
 ## How it compares
 
-| | **SoundMaxxing** | [Airfoil](https://rogueamoeba.com/airfoil/mac/) | [AudioSync](https://getaudiosync.vercel.app/) | [ULTRABASS:9000](https://github.com/nelitow/ultrabass9000) | Multi-Output Device |
+From each maker's own documentation, checked on 31 December 2026, with the sources under the table. We
+haven't tested the other apps; macOS's Multi-Output Device we have used.
+
+<!-- The app names stand upright, so all five columns fit a phone. -->
+| | <img src="docs/images/compare/soundmaxxing.svg" alt="SoundMaxxing" width="22" height="150"> | <a href="https://rogueamoeba.com/airfoil/mac/"><img src="docs/images/compare/airfoil.svg" alt="Airfoil" width="22" height="150"></a> | <a href="https://getaudiosync.vercel.app/"><img src="docs/images/compare/audiosync.svg" alt="AudioSync" width="22" height="150"></a> | <a href="https://github.com/nelitow/ultrabass9000"><img src="docs/images/compare/ultrabass.svg" alt="ULTRABASS:9000" width="22" height="150"></a> | <a href="https://support.apple.com/guide/audio-midi-setup/play-audio-through-multiple-devices-at-once-ams7c093f372/mac"><img src="docs/images/compare/multi-output.svg" alt="Multi-Output Device" width="22" height="150"></a> |
 | --- | :---: | :---: | :---: | :---: | :---: |
-| 💸 Free and open source | ✅ | ❌ paid | ✅ beta | ✅ | ✅ built in |
-| 🔈 Mac speakers, Bluetooth, monitors and TVs | ✅ | ✅ | ✅ | ✅ | ✅ |
-| 📱 iPhones and iPads as speakers | ✅ in Safari | ⚠️ needs its app | ❌ | ❌ | ❌ |
-| 🔁 Lines devices up by itself | ✅ | ❌ sliders by hand | ❌ delays by hand | ❌ delays by hand | ❌ |
-| 🎙️ Microphone sync | ✅ all at once, about a second | ❌ | ✅ one after another | ✅ one after another | ❌ |
-| 🔊 Equal loudness (Surround) | ✅ | ❌ | ❌ | ❌ | ❌ |
-| 🎬 Lip sync for video | ✅ | ❌ not meant for video | ❌ | ❌ | ❌ |
-| ⌨️ Volume keys keep working | ✅ | – | – | ⚠️ with Accessibility access | ❌ |
-| 📡 AirPlay, Sonos, Chromecast | ❌ | ✅ | ⚠️ AirPlay and Cast | ❌ | ❌ |
-| 🎚️ Equalizer | ❌ | ✅ | ✅ | ✅ | ❌ |
+| 💸 Free | ✅ | ❌ | ✅ | ✅ | ✅ |
+| 🔈 Mac, Bluetooth and TV speakers | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 📱 iPhones and iPads | ✅ | ⚠️ | ❌ | ❌ | ❌ |
+| 🔁 Lines up by itself | ✅ | ✅ | ❌ | ❌ | ❌ |
+| 🎙 Microphone sync | ✅ | ❌ | ✅ | ✅ | ❌ |
+| 🔊 Equal loudness | ✅ | – | – | ❌ | ❌ |
+| 🎬 Lip sync for video | ✅ | ❌ | ❌ | ❌ | ❌ |
+| ⌨️ Volume keys work | ✅ | – | – | ⚠️ | ❌ |
+| 📡 AirPlay, Sonos, Cast | ⚠️ | ✅ | ⚠️ | – | – |
+| 🎚 Equalizer | ❌ | ✅ | ✅ | ✅ | ❌ |
 
 ✅ yes · ⚠️ partly · ❌ no · – not stated by its maker
 
-SoundMaxxing is for the speakers around you: what the Mac can play to, plus the iPhones and iPads
-already in the room, lined up without fiddling. If you have AirPlay or Sonos speakers, Airfoil or
-AudioSync can reach them and SoundMaxxing can't.
+- **SoundMaxxing:** iPhones and iPads play in Safari, with no app. The microphone measures every
+  device at once, in about a second. AirPlay only for speakers macOS itself offers as a sound output,
+  which we haven't tested; no Sonos or Cast.
+- **Airfoil** ([product page](https://rogueamoeba.com/airfoil/mac/),
+  [delays and sync](https://rogueamoeba.com/support/knowledgebase/?showArticle=Airfoil-AudioLatency)):
+  paid, with a free trial. Keeps its speakers in sync by itself, with sliders for a speaker that's
+  still off. Plays to AirPlay, HomePod, Sonos, Chromecast and Bluetooth, with about 2 s of delay on
+  AirPlay and Chromecast; iPhones and iPads need its free Airfoil Satellite app. Not intended for
+  video, says its maker. Has an equalizer.
+- **AudioSync** ([website](https://getaudiosync.vercel.app/)): free and open source, in beta. You set
+  each speaker's delay, or the microphone measures them one after another. AirPlay and Google Cast
+  (Cast one speaker at a time); its lag gets in the way of video. A 10-band equalizer.
+- **ULTRABASS:9000** ([README](https://github.com/nelitow/ultrabass9000)): free and open source. The
+  microphone measures each output's delay in turn (timing only, not loudness). The volume keys work
+  once you allow Accessibility access. A 5-band equalizer per device; Bluetooth delay makes it a poor
+  fit for video, says its README.
+- **Multi-Output Device** ([Apple's guide](https://support.apple.com/guide/audio-midi-setup/play-audio-through-multiple-devices-at-once-ams7c093f372/mac)):
+  built into macOS; plays the same sound through several devices. In our use it didn't line them up,
+  so they echoed, and the volume keys stopped working.
+
+SoundMaxxing is made for the speakers around your Mac and the iPhones and iPads in the room, lined up
+with no fiddling. For AirPlay, Sonos or Google Cast speakers, Airfoil handles all three and AudioSync
+handles AirPlay and Cast.
 
 ## Install
 
@@ -487,6 +511,9 @@ Updated with every change.
   black and white, and the iPhone and iPad page and these pictures use Apple's system blue, black,
   white and grey.
 - Pictures for this page come from the app itself (`SOUNDMAXXING_DEMO`, with example devices).
+- How it compares: checked against each maker's own documentation, with a source for every app. That
+  corrected Airfoil, which does keep its speakers in sync by itself. The app names stand upright so the
+  table fits a phone, and the details sit under it.
 - Every picture and diagram on this page has its heading. The timing picture shows its time scale
   (0 to 300 ms) and each device's own delay, and the microphone picture shows the question as it
   looks now; question windows fit their content exactly.
