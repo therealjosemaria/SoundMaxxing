@@ -441,7 +441,7 @@ final class AppModel: ObservableObject {
             return refresh()
         }
         FloatingAlert.show(title: "Turn on lip sync for video?",
-                           message: "SoundMaxxing adds a small audio driver so video waits for your speakers. Your Mac asks for its password once, and its sound pauses for a few seconds.",
+                           message: "SoundMaxxing adds a small audio driver so video waits for your speakers.",
                            buttons: ["Turn On", "Cancel"], icon: NSApp.applicationIconImage) { choice in
             guard choice == 0 else { return }
             Settings.lipSyncEnabled = true
