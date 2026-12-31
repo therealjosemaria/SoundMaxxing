@@ -100,8 +100,8 @@ Mac asks for its password).
 - 📶 Wi‑Fi that holds up: the music is sent as priority traffic, each network gets a device limit
   (up to 24 by default, tested silently), and a device that can't keep up gets lighter sound
   instead of dropouts.
-- 🔄 Follows changes by itself: a speaker reconnecting, a sample rate change, an iPad switching to
-  Bluetooth headphones.
+- 🔄 Re-syncs by itself when something changes: a speaker reconnects, the Mac's sound format changes,
+  or an iPad switches to Bluetooth headphones. No need to click Sync.
 - 🔵 Paired Bluetooth speakers show up even when disconnected; ticking one connects it.
 - 🖥️ In the Dock and the menu bar, with a command line (`soundmaxxing`); built with Xcode, also a
   **Multi-Speaker** switch for Control Center on macOS 26.
