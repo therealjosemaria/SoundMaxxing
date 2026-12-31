@@ -103,8 +103,9 @@ Mac asks for its password).
 - 🔄 Re-syncs by itself when something changes: a speaker reconnects, the Mac's sound format changes,
   or an iPad switches to Bluetooth headphones. No need to click Sync.
 - 🔵 Paired Bluetooth speakers show up even when disconnected; ticking one connects it.
-- 🖥️ In the Dock and the menu bar, with a command line (`soundmaxxing`); built with Xcode, also a
-  **Multi-Speaker** switch for Control Center on macOS 26.
+- ⌨ A command line for scripts and shortcuts: `soundmaxxing on`, `sync`, `list` and more (see
+  [Command line](#command-line)).
+- 🎛 A **Multi-Speaker** switch for Control Center on macOS 26, in a build made with Xcode.
 
 ## Why
 
