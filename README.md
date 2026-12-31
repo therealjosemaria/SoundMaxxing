@@ -188,7 +188,7 @@ macOS asks for permissions the first time:
 
 | Permission | Why |
 | --- | --- |
-| System Audio Recording | Play the Mac's sound on every speaker |
+| System Audio Recording | Play the Mac's sound on every speaker, in sync (nothing is saved) |
 | Bluetooth | List and connect your paired speakers |
 | Microphone | Only for Sync and Surround, and only when you allow it |
 
@@ -507,7 +507,9 @@ Updated with every change.
   Recording itself and starts once it's allowed (the panel says so meanwhile), and lists Bluetooth
   speakers once Bluetooth is allowed. Before, everything waited for the answer.
 - Surround says why when it can't measure (no microphone, or not allowed).
-- Shorter permission texts that say what each permission is for.
+- Permission texts say what each one is for, in a line: sound recording plays the Mac's sound on every
+  speaker in sync (nothing is saved); Bluetooth finds and connects speakers; the microphone syncs them
+  and evens out their volume.
 - The installer says less: one line when it's done, plus the menu bar picture in terminals that show
   pictures (iTerm2, WezTerm, VS Code, kitty, Ghostty). It offers a lip-sync update only when the
   driver changed.
