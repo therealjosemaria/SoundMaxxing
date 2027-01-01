@@ -279,7 +279,7 @@ final class MultiSpeaker {
         let error = startEngine()
         if error != nil { Settings.wantsActive = false } else { startWatching() }
         Log.note(error.map { "Multi-Speaker didn't turn on: \($0)" }
-                 ?? "Multi-Speaker on: \(connectedSpeakers().count) speakers, \(Settings.tickedPages.count) iPhones and iPads")
+                 ?? "Multi-Speaker on: \(LogName.speakers(connectedSpeakers())); \(Settings.tickedPages.count) devices in a browser")
         pushPageSettings()
         return error
     }
@@ -380,6 +380,8 @@ final class MultiSpeaker {
         }
         updateDelayLocked()
         lipSync.setLatency(ms: lipSyncLatencyMs)
+        Log.note("sound started: \(Int(engine.capture.rate)) Hz, shared delay \(Int(engine.delayMs.rounded())) ms, on \(LogName.speakers(engine.outputs.keys))")
+        loggedDelayMs = engine.delayMs
         return nil
     }
 
@@ -1208,6 +1210,10 @@ final class MultiSpeaker {
     /// audio restarted or changed its sample rate, follow speakers that connected, disconnected or now
     /// report a different delay, follow what iPhones and iPads report, and give everyone more time if a
     /// speaker ran short.
+    /// What the log last said about the shared delay and about paused devices, so it only notes changes.
+    private var loggedDelayMs = 0.0
+    private var loggedPauses: [String: String] = [:]
+
     func maintain() {
         guard Settings.wantsActive, !resting, !isListening else { return }
         adoptPageReports()
@@ -1238,11 +1244,18 @@ final class MultiSpeaker {
             }
             if !restart.isEmpty { Log.note("Bluetooth no longer shared: \(restart.count) speaker started afresh") }
             lock.lock()
+            let before = Set(engine.outputs.keys)
             if !restart.isEmpty { engine.restart(restart, speakers: connectedSpeakers(), hiddenMs: hidden) }
             let started = engine.setSpeakers(connectedSpeakers(), hiddenMs: hidden)
             _ = engine.checkUnderruns()
             updateDelayLocked()
+            let after = Set(engine.outputs.keys), delay = engine.delayMs
             lock.unlock()
+            if after != before { Log.note("playing on: \(LogName.speakers(after))") }
+            if abs(delay - loggedDelayMs) >= 1 {
+                Log.note("shared delay: \(Int(loggedDelayMs.rounded())) → \(Int(delay.rounded())) ms")
+                loggedDelayMs = delay
+            }
             manageHardwareVolumes(playing: connectedSpeakers())
             watchOwnVolumes()
             // A Bluetooth speaker that just (re)connected has a new delay: line it up again.
@@ -1273,6 +1286,14 @@ final class MultiSpeaker {
         let ticked = Set(Settings.tickedPages)
         let pausedPages = server.speakers.filter { ticked.contains($0.id) && wifi.isPaused($0.id) }
         let actions = wifi.update(playing: playing, pausedPages: pausedPages, waiting: waitingForRoom.count, pageDelayMs: pageDelayMs)
+        var pauses: [String: String] = [:]
+        for page in server.speakers { if let reason = wifi.pauseReason(page.id) { pauses[page.id] = "\(reason)" } }
+        if pauses != loggedPauses {
+            for page in server.speakers where pauses[page.id] != loggedPauses[page.id] {
+                Log.note("\(LogName.of(page.id, page.kind)) " + (pauses[page.id].map { "paused: \($0)" } ?? "playing again"))
+            }
+            loggedPauses = pauses
+        }
         if actions.changed {
             sentPageConfig = ""
             pushPageSettings()

@@ -255,6 +255,7 @@ final class AppModel: ObservableObject {
             DispatchQueue.main.async {
                 self.masterVolume = volume
                 self.masterMuted = muted
+                if let volume { Log.settled("volume") { "volume for all speakers: \(Int((volume * 100).rounded()))%" } }
             }
         }
     }
@@ -442,6 +443,7 @@ final class AppModel: ObservableObject {
     // MARK: Actions
 
     func setActive(_ on: Bool) {
+        Log.note("panel: Multi-Speaker \(on ? "on" : "off")")
         active = on  // the switch moves at once; the rest follows when it's done
         engine.async {
             var error: String?
@@ -454,6 +456,7 @@ final class AppModel: ObservableObject {
     }
 
     func toggle(_ row: DeviceRow) {
+        Log.note("panel: \(row.ticked ? "turned off" : "turned on") \(logName(row))")
         if row.isPage {
             engine.async {
                 _ = self.engine.setPageTicked(row.id, !row.ticked)
@@ -487,6 +490,7 @@ final class AppModel: ObservableObject {
     /// Renames a device in SoundMaxxing: an iPhone or iPad (its page shows the name too), or a Mac speaker
     /// (macOS keeps its own name; an empty name goes back to it).
     func rename(_ id: String, _ name: String) {
+        if let row = (speakers + pages).first(where: { $0.id == id }) { Log.note("panel: renamed \(logName(row))") }
         let isPage = pages.contains { $0.id == id }
         engine.async { isPage ? self.engine.renamePage(id, to: name) : self.engine.renameSpeaker(id, to: name) }
         refresh()
@@ -497,11 +501,24 @@ final class AppModel: ObservableObject {
         if (speakers + pages).first(where: { $0.id == id })?.muted == true { setMuted(id, false) }
         engine.async { self.engine.setLevel(id, value) }
         levels[id] = value
+        if let row = (speakers + pages).first(where: { $0.id == id }) {
+            let name = logName(row)
+            Log.settled("volume \(id)") { "panel: volume of \(name) \(Int((value * 100).rounded()))%" }
+        }
     }
 
     /// The speaker icon left of a device's slider: mutes it or brings it back at the same volume.
     func toggleMute(_ row: DeviceRow) {
-        setMuted(row.id, !((speakers + pages).first { $0.id == row.id }?.muted ?? row.muted))
+        let on = !((speakers + pages).first { $0.id == row.id }?.muted ?? row.muted)
+        Log.note("panel: \(on ? "muted" : "unmuted") \(logName(row))")
+        setMuted(row.id, on)
+    }
+
+    /// How the log calls a device (see `LogName`): what it is, from its icon, and a number.
+    private func logName(_ row: DeviceRow) -> String {
+        let kinds = ["laptopcomputer": row.isPage ? "Mac" : "Mac speakers", "hifispeaker": "Bluetooth speaker",
+                     "airpodspro": "AirPods", "display": "display", "airplayaudio": "AirPlay speaker", "ipad": "iPad", "iphone": "iPhone"]
+        return LogName.of(row.id, kinds[row.symbol] ?? (row.isPage ? "Browser" : "speaker"))
     }
 
     private func setMuted(_ id: String, _ on: Bool) {
@@ -520,6 +537,7 @@ final class AppModel: ObservableObject {
     /// The speaker icon left of the volume for all speakers: the same as the mute key.
     func toggleMasterMute() {
         let on = !masterMuted
+        Log.note("panel: \(on ? "muted" : "unmuted") all speakers")
         masterMuted = on
         engine.async {
             Audio.setMute(Audio.defaultOutput, on)
@@ -541,6 +559,7 @@ final class AppModel: ObservableObject {
 
 
     func setOpenAtLogin(_ on: Bool) {
+        Log.note("panel: Open at Login \(on ? "on" : "off")")
         do {
             if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
         } catch {
@@ -550,6 +569,7 @@ final class AppModel: ObservableObject {
     }
 
     func setAskBeforeMicrophone(_ on: Bool) {
+        Log.note("panel: Ask Before Using the Microphone \(on ? "on" : "off")")
         Settings.askBeforeMicrophone = on
         askBeforeMicrophone = on
     }
@@ -559,6 +579,7 @@ final class AppModel: ObservableObject {
     /// without it, every device is re-timed from what it reports.
     func syncNow() {
         guard working == nil else { return }
+        Log.note("panel: Sync")
         withMicrophone { allowed in
             if allowed {
                 self.run(.sync) { try self.engine.listenSync() }
@@ -571,6 +592,7 @@ final class AppModel: ObservableObject {
     /// Surround: every speaker equally loud, measured with the microphone.
     func surroundNow() {
         guard working == nil else { return }
+        Log.note("panel: Surround")
         withMicrophone { allowed in
             // Without the microphone there's nothing to measure: say so on the button.
             guard allowed else {
@@ -610,8 +632,10 @@ final class AppModel: ObservableObject {
                     // A device that couldn't be heard or timed shows on the button, with the details.
                     let unheard = lines.filter { $0.contains(": couldn't") }
                     self.show(action, unheard.isEmpty ? .done : .partly(lines.joined(separator: "\n")))
+                    Log.note("\(action == .sync ? "Sync" : "Surround"): " + (unheard.isEmpty ? "done" : "\(unheard.count) of \(lines.count) devices not heard"))
                 case .failure(let error):
                     self.show(action, .partly(error.localizedDescription))
+                    Log.note("\(action == .sync ? "Sync" : "Surround") failed: \(error.localizedDescription)")
                 }
                 self.refresh()
             }
@@ -632,6 +656,8 @@ final class AppModel: ObservableObject {
         guard Settings.askBeforeMicrophone else { return Microphone.requestAccess(completion) }
         ask("Use the microphone for a moment?", buttons: ["Allow Once", "Always Allow", "Don't Allow"],
             icon: NSImage(systemSymbolName: "mic.fill", accessibilityDescription: nil)) { choice in
+            let answers = ["allowed once", "always allowed", "not allowed"]
+            Log.note("panel: microphone " + (answers.indices.contains(choice) ? answers[choice] : "question closed"))
             switch choice {
             case 0: Microphone.requestAccess(completion)
             case 1:
@@ -647,6 +673,7 @@ final class AppModel: ObservableObject {
     /// has paired. Another Mac can't scan it well with its camera, so the link can also go by AirDrop (it
     /// opens in the other device's browser) or be copied; either keeps it working for 10 minutes.
     func addPage() {
+        Log.note("panel: + (add a device)")
         let code = StreamServer.shared.startPairing()
         pairingCard(code: code, link: StreamServer.pageURL + "/#pair=" + code, sent: false)
     }
@@ -659,6 +686,7 @@ final class AppModel: ObservableObject {
         let canAirDrop = url.map(AirDropSender.canSend) ?? false
         let buttons = ["Done"] + (canAirDrop ? ["AirDrop"] : []) + ["Copy Link"]
         ask("Scan with your device", buttons: buttons, picture: Self.qrCode(for: link), tag: code, stays: sent) { choice in
+            Log.note("panel: + card: " + (buttons.indices.contains(choice) ? buttons[choice] : "closed"))
             switch buttons.indices.contains(choice) ? buttons[choice] : "" {
             case "AirDrop":
                 guard let url else { return }
@@ -667,6 +695,7 @@ final class AppModel: ObservableObject {
                 AirDropSender.shared.send(url, finished: { [weak self] in
                     if self?.panelOpen == false && self?.question?.tag == code { self?.showPanel() }
                 }, otherwise: { [weak self] in
+                    Log.note("AirDrop didn't open: the link was copied instead")
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(link, forType: .string)
                     self?.notify("AirDrop didn't open", "The link is copied instead: send it to the device another way.")
@@ -691,6 +720,7 @@ final class AppModel: ObservableObject {
     /// Lip sync for video: on, or off. The first time, it installs its small audio driver (macOS asks for
     /// the Mac's password once, and the sound pauses for a few seconds while it loads).
     func setLipSync(_ on: Bool) {
+        Log.note("panel: Lip Sync for Video \(on ? "on" : "off")")
         guard on, !lipSyncInstalled else {
             engine.async { self.engine.setLipSync(on) }
             return refresh()
@@ -713,6 +743,7 @@ final class AppModel: ObservableObject {
     func uninstall() {
         ask("Uninstall SoundMaxxing?", Uninstaller.summary, buttons: ["Uninstall", "Cancel"]) { choice in
             guard choice == 0 else { return }
+            Log.note("panel: uninstalled")
             self.engine.onQueue { self.engine.prepareForQuit() }
             Uninstaller.run()
             exit(0)
@@ -726,7 +757,7 @@ final class AppModel: ObservableObject {
             guard let report = CrashReport.pending() else { return }
             DispatchQueue.main.async {
                 guard self.panelOpen, self.question == nil else { return }
-                self.ask("SoundMaxxing quit unexpectedly", "Send a report so it can be fixed? It says what failed and what the app did just before, without names or addresses, and becomes a public issue on GitHub.",
+                self.ask("SoundMaxxing quit unexpectedly", "Send a report so it can be fixed? It says what failed and what the app did just before, without names or addresses.",
                          buttons: ["Send Report", "Don't Send"]) { choice in
                     guard choice >= 0 else { return }  // the panel closed: asked again next time
                     CrashReport.markHandled(report)
@@ -755,6 +786,7 @@ final class AppModel: ObservableObject {
         ask("Remove “\(row.name)”?", "To add it again, scan the code.", buttons: ["Remove", "Cancel"],
             icon: NSImage(systemSymbolName: Self.pageSymbol(row.name), accessibilityDescription: nil)) { choice in
             guard choice == 0 else { return }
+            Log.note("panel: removed \(self.logName(row))")
             self.engine.async { self.engine.forgetPage(row.id) }
             self.refresh()
         }

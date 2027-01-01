@@ -3,7 +3,8 @@
 # usage: ./build.sh            build only
 #        ./build.sh install    build, copy to /Applications and start it
 #        ./build.sh release    the download install.sh uses: Apple silicon and Intel, ad-hoc signed (no
-#                              certificate, so no name or email inside), zipped to build/SoundMaxxing.zip
+#                              certificate, so no name or email inside), zipped to build/SoundMaxxing.zip,
+#                              with its line numbers for crash reports in build/SoundMaxxing.dSYM.zip
 # Or install it in one go with install.sh (see the README).
 #
 # With full Xcode and an "Apple Development" signing identity, it also builds the Control Center
@@ -35,10 +36,20 @@ cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 ARCHS=(${SOUNDMAXXING_ARCHS:-arm64 x86_64})
 for arch in "${ARCHS[@]}"; do
   echo "Compiling for $arch..."
-  swiftc -O -swift-version 5 -target "$arch-apple-macos$MIN_MACOS" \
+  rm -rf "build/obj/SoundMaxxing-$arch.dSYM"
+  swiftc -O -g -debug-prefix-map "$PWD=." -file-compilation-dir . -no-serialize-debugging-options -swift-version 5 -target "$arch-apple-macos$MIN_MACOS" \
     -o "build/obj/SoundMaxxing-$arch" Sources/SoundMaxxing/*.swift
 done
 lipo -create -output "$BIN" "${ARCHS[@]/#/build/obj/SoundMaxxing-}"
+# The line numbers for crash reports stay out of the app, in build/SoundMaxxing.dSYM (attached to each
+# release). The app keeps its functions' names, so a crash report still says where it crashed.
+rm -rf build/SoundMaxxing.dSYM
+mkdir -p build/SoundMaxxing.dSYM/Contents/Resources/DWARF
+cp "build/obj/SoundMaxxing-${ARCHS[0]}.dSYM/Contents/Info.plist" build/SoundMaxxing.dSYM/Contents/
+DWARF=()
+for arch in "${ARCHS[@]}"; do DWARF+=("build/obj/SoundMaxxing-$arch.dSYM/Contents/Resources/DWARF/SoundMaxxing-$arch"); done
+lipo -create -output build/SoundMaxxing.dSYM/Contents/Resources/DWARF/SoundMaxxing "${DWARF[@]}"
+strip -S "$BIN"
 
 # The lip-sync output (Driver/), carried inside the app; it installs it when lip sync is turned on.
 SOUNDMAXXING_ARCHS="${ARCHS[*]}" Driver/build.sh
@@ -79,6 +90,9 @@ if [[ "$MODE" == "release" ]]; then
   rm -f build/SoundMaxxing.zip
   ditto -c -k --keepParent --norsrc --noextattr --noqtn --noacl "$APP" build/SoundMaxxing.zip  # no Mac-only extras
   echo "Built build/SoundMaxxing.zip"
+  rm -f build/SoundMaxxing.dSYM.zip
+  ditto -c -k --keepParent --norsrc --noextattr --noqtn --noacl build/SoundMaxxing.dSYM build/SoundMaxxing.dSYM.zip
+  echo "Built build/SoundMaxxing.dSYM.zip"
   # The build's IDs (one per kind of Mac), attached to the release: the crash report collector accepts
   # only reports from these builds (see collector/README.md).
   VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist")

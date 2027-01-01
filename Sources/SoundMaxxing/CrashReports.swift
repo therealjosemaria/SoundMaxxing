@@ -1,9 +1,11 @@
+import CoreAudio
 import Foundation
 import SystemConfiguration
 
-/// A short log of what SoundMaxxing does, on this Mac only: ~/Library/Logs/SoundMaxxing/SoundMaxxing.log,
-/// at most 256 KB (then the older half is dropped). No device names, no addresses: it's what a crash report
-/// carries, so a crash can be understood.
+/// A log of what SoundMaxxing does and what was clicked in its panel, on this Mac only:
+/// ~/Library/Logs/SoundMaxxing/SoundMaxxing.log, at most 256 KB (then the older half is dropped). No names,
+/// no addresses: devices are called by their kind and a number (see `LogName`). Its last 10 minutes before
+/// a crash go with a crash report, so the crash can be understood.
 enum Log {
     private static let queue = DispatchQueue(label: "soundmaxxing.log", qos: .utility)
     private static let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/SoundMaxxing")
@@ -36,19 +38,81 @@ enum Log {
         }
     }
 
-    /// The last lines, for a crash report.
-    static func recent(lines count: Int = 200) -> String {
+    /// The lines from `minutes` before `end` until just after it, at most `maxBytes` (the latest ones), for a
+    /// crash report.
+    static func window(endingAt end: Date, minutes: Double = 10, maxBytes: Int = 64 * 1024) -> String {
         queue.sync {
             let text = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
-            return text.split(separator: "\n", omittingEmptySubsequences: false).suffix(count).joined(separator: "\n")
+            var kept: [Substring] = []
+            var bytes = 0
+            for line in text.split(separator: "\n").reversed() {
+                guard let at = time.date(from: String(line.prefix(19))) else { continue }
+                if at > end.addingTimeInterval(5) { continue }
+                if at < end.addingTimeInterval(-minutes * 60) || bytes + line.utf8.count + 1 > maxBytes { break }
+                kept.append(line)
+                bytes += line.utf8.count + 1
+            }
+            return kept.reversed().joined(separator: "\n")
         }
+    }
+
+    /// Notes `message()` once `key` has been quiet for a second: a slider being dragged is one line, its
+    /// final value.
+    static func settled(_ key: String, _ message: @escaping () -> String) {
+        DispatchQueue.main.async {
+            pending[key]?.cancel()
+            let item = DispatchWorkItem { pending[key] = nil; note(message()) }
+            pending[key] = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: item)
+        }
+    }
+    private static var pending: [String: DispatchWorkItem] = [:]
+}
+
+/// How the log calls a device: its kind and a number, in the order they first appear ("Bluetooth speaker
+/// 2", "iPhone 1"), never its name or its address. The numbers last until the app quits.
+enum LogName {
+    private static var names: [String: String] = [:]
+    private static var counts: [String: Int] = [:]
+    private static let lock = NSLock()
+
+    static func of(_ id: String, _ kind: String) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        if let name = names[id] { return name }
+        let number = (counts[kind] ?? 0) + 1
+        counts[kind] = number
+        names[id] = "\(kind) \(number)"
+        return "\(kind) \(number)"
+    }
+
+    /// One of the Mac's speakers, by what it is.
+    static func of(_ device: OutputDevice) -> String {
+        let kind: String
+        switch device.transport {
+        case kAudioDeviceTransportTypeBuiltIn: kind = "Mac speakers"
+        case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE:
+            kind = device.name.localizedCaseInsensitiveContains("airpods") ? "AirPods" : "Bluetooth speaker"
+        case kAudioDeviceTransportTypeHDMI, kAudioDeviceTransportTypeDisplayPort: kind = "display"
+        case kAudioDeviceTransportTypeAirPlay: kind = "AirPlay speaker"
+        default: kind = "speaker"
+        }
+        return of(device.uid, kind)
+    }
+
+    /// Several speakers by their IDs, as macOS lists them (on the engine's queue).
+    static func speakers(_ uids: some Collection<String>) -> String {
+        let devices = Audio.outputDevices()
+        let names = uids.map { uid in devices.first { $0.uid == uid }.map(of) ?? of(uid, "speaker") }.sorted()
+        return names.isEmpty ? "none" : names.joined(separator: ", ")
     }
 }
 
 /// Crash reports: after a crash, the next time the panel opens, SoundMaxxing asks whether to send the
 /// report (see `AppModel.askAboutCrash`). Nothing is sent without that. A report is macOS's own crash
-/// report (what failed, and where) and the last lines of the log, without the Mac's name, the person's name
-/// or network addresses. It goes to SoundMaxxing's collector, which files it as a public GitHub issue.
+/// report (what failed, and where) and the log from the 10 minutes before it, without the Mac's name, the
+/// person's name or network addresses. It goes to SoundMaxxing's collector, which files it in a private
+/// GitHub repository that only the developer sees.
 enum CrashReport {
     static let endpoint = URL(string: "https://0905rp5.tail0835d6.ts.net/soundmaxxing/report")!
     private static let handledKey = "crashReportsHandledUntil"
@@ -76,6 +140,7 @@ enum CrashReport {
 
     /// Sends it. Calls back on the main queue: whether it arrived.
     static func send(_ report: URL, completion: @escaping (Bool) -> Void) {
+        let crash = (try? String(contentsOf: report, encoding: .utf8)) ?? ""
         let info = Bundle.main.infoDictionary ?? [:]
         let version = ProcessInfo.processInfo.operatingSystemVersion
         let body: [String: String] = [
@@ -83,8 +148,8 @@ enum CrashReport {
             "build": info["CFBundleVersion"] as? String ?? "?",
             "macos": "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)",
             "model": model(),
-            "crash": redact((try? String(contentsOf: report, encoding: .utf8)) ?? ""),
-            "log": redact(Log.recent()),
+            "crash": redact(crash),
+            "log": redact(Log.window(endingAt: crashTime(crash) ?? Date())),
         ]
         var request = URLRequest(url: endpoint, timeoutInterval: 30)
         request.httpMethod = "POST"
@@ -95,6 +160,17 @@ enum CrashReport {
             Log.note(sent ? "crash report sent" : "crash report not sent: \(error?.localizedDescription ?? "no answer")")
             DispatchQueue.main.async { completion(sent) }
         }.resume()
+    }
+
+    /// When it crashed, from the crash report's first line ("timestamp": "2027-01-02 02:31:54.00 +1100").
+    static func crashTime(_ crash: String) -> Date? {
+        guard let first = crash.split(separator: "\n", maxSplits: 1).first,
+              let header = try? JSONSerialization.jsonObject(with: Data(first.utf8)) as? [String: Any],
+              let stamp = header["timestamp"] as? String else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss.SS Z"
+        return formatter.date(from: stamp)
     }
 
     /// The Mac's model, e.g. "MacBookPro18,3".

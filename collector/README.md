@@ -32,3 +32,6 @@ crash, then one comment a day for repeats.
   firewall lets in only SSH from home, Tailscale and WireGuard, besides what the network itself needs.
 - GitHub token: a fine-grained token limited to the private repository, with Issues read and write only.
   Without it, reports are kept and filed once it's there.
+- Line numbers: each release carries `SoundMaxxing.dSYM.zip`. With it, macOS's `atos` turns a crash's
+  steps into files and lines: `atos -o SoundMaxxing.dSYM/Contents/Resources/DWARF/SoundMaxxing -arch arm64
+  -l <the build's base, from the report's usedImages> <the step's address>`.

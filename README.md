@@ -261,11 +261,11 @@ doesn't state its delay. iPhones, iPads, the Mac's speakers and AirPlay report t
 Nothing is recorded or sent anywhere; the sound sent to iPhones and iPads stays on your local network.
 
 **Crash reports.** If SoundMaxxing ever quits unexpectedly, the panel asks, once, whether to send a
-report. It holds what failed (macOS's crash report) and what the app did just before (its log),
-without your name, the Mac's name or network addresses, and becomes a public issue on GitHub,
-labelled [crash](https://github.com/therealjosemaria/SoundMaxxing/issues?q=label%3Acrash). Nothing is
-sent unless you choose **Send Report**. The log stays on your Mac, in
-`~/Library/Logs/SoundMaxxing/SoundMaxxing.log`.
+report. It holds what failed (macOS's crash report) and the app's log from the 10 minutes before:
+what was clicked in the panel and what changed, with devices called by their kind and a number
+("Bluetooth speaker 1", "iPhone 2"). There's no name in it, yours, the Mac's or a device's, and no
+network address. It goes to the developer only. Nothing is sent unless you choose **Send Report**.
+The log stays on your Mac, where you can read it: `~/Library/Logs/SoundMaxxing/SoundMaxxing.log`.
 
 ### Bluetooth speakers
 
@@ -725,12 +725,11 @@ Updated with every change.
   rest), with a link to a full explanation. "What runs when" is a matrix: everything that runs, how
   often in each state (off, playing, resting) and why. The Mac itself has everyday CPU and memory, and
   what 10, 24, 50, 100 and 200 iPhones and iPads cost the Mac and the Wi‑Fi.
-- Crash reports, only if you choose to send one: after a crash, the panel asks once, and the report
-  becomes a public GitHub issue labelled crash. The app keeps a short log of what it does (256 KB at
-  most, no names or addresses). Reports go to a small collector (`collector/`, on a Raspberry Pi behind
-  Tailscale Funnel): it accepts small text reports only, at most 30 an hour, files one issue per kind of
-  crash and adds one comment a day for repeats, and holds a GitHub token that can only open issues on
-  this repository. Tested end to end with a real macOS crash report.
+- Crash reports, only if you choose to send one: after a crash, the panel asks once. The app keeps a
+  short log of what it does (256 KB at most, no names or addresses). Reports go to a small collector
+  (`collector/`, on a Raspberry Pi behind Tailscale Funnel): it accepts small text reports only, at most
+  30 an hour, files one issue per kind of crash and adds one comment a day for repeats, and holds a
+  GitHub token that can only open issues. Tested end to end with a real macOS crash report.
 - iPhones and iPads keep a steady volume. When the shared delay changed, they played a moment of sound
   twice or left a gap, which sounded like the volume going up and down. Now they stop the old sound
   and start cleanly, and the shared delay moves seldom: up at once with 20 ms to spare, down only after
@@ -842,6 +841,22 @@ Updated with every change.
   macOS's crash report for a released build is refused, a fourth report from one sender within the hour
   is turned away, a made-up sender address doesn't get around that, a report over 512 KB is refused,
   and nothing else on the collector's machine answers.
+- Crash reports say more, and go to the developer only. The log now also notes what's clicked in the
+  panel and what changes: Multi-Speaker on or off; a device turned on or off, muted, renamed or removed;
+  a volume, once its slider settles; Sync and Surround and how they went; the + card, AirDrop and the
+  options; the speakers playing, the shared delay, and devices paused and why. Devices are called by
+  their kind and a number ("Bluetooth speaker 1", "iPhone 2"), never by name. A report carries the 10
+  minutes before the crash, at most 64 KB. The question is shorter: "Send a report so it can be fixed? It
+  says what failed and what the app did just before, without names or addresses."
+- Crash reports are filed in a private repository, and the collector files one only if it fits the
+  release's own binary: every step of its call chains in SoundMaxxing's code has to land inside that
+  build's code, at a function that starts where the report says and right after a call. Tested with a
+  real crash report and made-up ones (a step moved by 4 or 8 bytes, a made-up step, another Mac
+  model): the real one was filed, each made-up one kept aside with the reason. On the Intel build, all
+  22,911 of its calls are recognised. The collector also runs as a user of its own now, so nothing
+  else on its machine can read its key or its reports (`collector/README.md`).
+- Each release carries `SoundMaxxing.dSYM.zip`, the build's line numbers, so a crash can be traced to
+  its line of code. They stay out of the app, and neither holds the folders it was built in.
 
 **Next**
 
