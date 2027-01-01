@@ -170,9 +170,15 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// The panel with example devices, for the README's pictures (SOUNDMAXXING_DEMO). Nothing is connected
-    /// and no sound device is touched. Opens the panel and prints its window number (and the
-    /// microphone question's, for that scene) for `screencapture -l`.
+    /// The demo's `options` scene: the Options popover is open.
+    @Published private(set) var demoShowsOptions = false
+
+    /// The panel with example devices, for the README's pictures (SOUNDMAXXING_DEMO;
+    /// `docs/images/make-pictures.mjs` takes them all). Nothing is connected and no sound device is touched.
+    /// Opens the panel on the sharpest screen and prints its windows' numbers for `screencapture -l`, as
+    /// `window <number> <width>x<height> panel` (or `other`, for the Options popover). Scenes, each with
+    /// `-light` or `-dark`: `panel`, `syncing`, `microphone` (its question), `add` (the + card), `trouble`
+    /// (the lines under devices that can't play well, and a muted one) and `options`.
     func startDemo(_ scene: String) {
         if scene.hasSuffix("-light") { NSApp.appearance = NSAppearance(named: .aqua) }
         if scene.hasSuffix("-dark") { NSApp.appearance = NSAppearance(named: .darkAqua) }
@@ -190,6 +196,13 @@ final class AppModel: ObservableObject {
             working = .sync
             listening = true
         }
+        if scene.hasPrefix("trouble") {
+            speakers[2].muted = true
+            pages = [DeviceRow(id: "demo.ipad", name: "iPad 1", symbol: "ipad", ticked: true, available: false, isPage: true,
+                               interrupted: false, paired: nil, status: "Not connected. Open SoundMaxxing on it."),
+                     DeviceRow(id: "demo.iphone", name: "iPhone 1", symbol: "iphone", ticked: true, available: true, isPage: true,
+                               interrupted: true, paired: nil, status: Self.pausedText(.wifi))]
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
             Self.clickMenuBarIcon()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
@@ -197,19 +210,24 @@ final class AppModel: ObservableObject {
                     self.ask("Use the microphone for a moment?", buttons: ["Allow Once", "Always Allow", "Don't Allow"],
                              icon: NSImage(systemSymbolName: "mic.fill", accessibilityDescription: nil)) { _ in }
                 }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-                    // Onto the sharpest screen, top right, for 2x pictures.
-                    let retina = NSScreen.screens.max { $0.backingScaleFactor < $1.backingScaleFactor }
-                    var x = (retina?.visibleFrame.maxX ?? 0) - 24
-                    for window in NSApp.windows where window.isVisible && !String(describing: type(of: window)).contains("StatusBar") {
-                        guard let retina else { continue }
-                        x -= window.frame.width + 24
-                        window.setFrameTopLeftPoint(NSPoint(x: x, y: retina.visibleFrame.maxY - 24))
+                if scene.hasPrefix("add") {
+                    // Its code holds this project's page, not a real pairing link.
+                    self.pairingCard(code: "demo", link: "https://github.com/therealjosemaria/SoundMaxxing#iphones-and-ipads", sent: false)
+                }
+                // Once a card has made the panel taller (macOS puts it back under the icon then): onto the
+                // sharpest screen, top right, for 2x pictures.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    if let retina = NSScreen.screens.max(by: { $0.backingScaleFactor < $1.backingScaleFactor }), let panel = Self.panelWindow {
+                        panel.setFrameTopLeftPoint(NSPoint(x: retina.visibleFrame.maxX - panel.frame.width - 48, y: retina.visibleFrame.maxY - 24))
                     }
-                    for window in NSApp.windows where window.isVisible && !String(describing: type(of: window)).contains("StatusBar") {
-                        print("window \(window.windowNumber) \(Int(window.frame.width))x\(Int(window.frame.height)) \(window.title)")
+                    if scene.hasPrefix("options") { self.demoShowsOptions = true }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                        let panel = Self.panelWindow
+                        for window in NSApp.windows where window.isVisible && !String(describing: type(of: window)).contains("StatusBar") {
+                            print("window \(window.windowNumber) \(Int(window.frame.width))x\(Int(window.frame.height)) \(window === panel ? "panel" : "other")")
+                        }
+                        fflush(stdout)
                     }
-                    fflush(stdout)
                 }
             }
         }
@@ -952,6 +970,7 @@ struct PanelView: View {
         }
         .onAppear { model.panelOpened() }
         .onDisappear { model.panelClosed() }
+        .onChange(of: model.demoShowsOptions) { open in showingOptions = open }
     }
 
     private func deviceRow(_ row: AppModel.DeviceRow) -> some View {

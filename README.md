@@ -35,7 +35,7 @@
 
 <table>
   <tr>
-    <td width="46%"><img src="docs/images/panel-dark.png" alt="The panel: Multi-Speaker on, five devices on, each with its own volume"></td>
+    <td width="46%"><img src="docs/images/panel-dark.png" alt="The panel: Multi-Speaker on, five devices on, each with its own volume and a speaker in front that mutes it"></td>
     <td>
       <h3>🔊 One switch, every speaker</h3>
       <p>Turn on <b>Multi-Speaker</b> and tick what should play: the Mac's speakers, a Bluetooth speaker,
@@ -48,11 +48,12 @@
   <tr>
     <td>
       <h3>📱 iPhones and iPads join through Safari</h3>
-      <p>Click <b>+</b>, scan the code with its camera, tap play. No app to install.</p>
+      <p>Click <b>+</b> and scan the code with its camera, or send it the link with <b>AirDrop</b>; then
+      tap play. No app to install.</p>
       <p>It keeps playing with the screen locked, shows Play and Stop on the lock screen, and gets
       a short name like "iPhone 1" that you can rename.</p>
     </td>
-    <td width="46%" align="center"><img src="docs/images/phone-play-light.png" width="200" alt="The page on an iPhone: one round play button"></td>
+    <td width="46%" align="center"><img src="docs/images/add-dark.png" width="210" alt="The + card in the panel: a code to scan, with Done, AirDrop and Copy Link"> <img src="docs/images/phone-play-light.png" width="144" alt="The page on an iPhone: one round play button"></td>
   </tr>
   <tr>
     <td align="center"><img src="docs/images/microphone-dark.png" width="300" alt="The microphone question inside the panel: Allow Once, Always Allow, Don't Allow"></td>
@@ -218,11 +219,25 @@ its own volume slider; click the speaker in front of a slider to mute that devic
 the same volume, as in YouTube. A muted device keeps playing in time, silently. If they ever sound out
 of step, click **Sync**.
 
+**Options**, under ⋯ at the bottom of the panel: ask before using the microphone, open at login, lip
+sync for video, uninstall, and the version.
+
+<p align="center">
+  <img src="docs/images/options-dark.png" width="330" alt="Options, opened from the ⋯ button under the panel: Ask Before Using the Microphone (ticked), Open at Login, Lip Sync for Video, Uninstall SoundMaxxing…, and the version">
+</p>
+
 When a device can't play well, a line under it in the panel says why and what helps: "Paused: it's in
 the background. Open SoundMaxxing on it to play.", "Paused: its Wi‑Fi is too weak. Move it closer to
 the router.", "Not connected. Open SoundMaxxing on it." or, with two Bluetooth speakers, that they can
 crackle. A device playing in its browser shows the same under its button, and a shorter line on its
 lock screen.
+
+<p align="center">
+  <img src="docs/images/trouble-dark.png" width="300" alt="The panel with a muted Studio Display, an iPad that isn't connected and an iPhone paused because its Wi-Fi is too weak, each with its line">
+  &nbsp;
+  <img src="docs/images/phone-paused-light.png" width="215" alt="That iPhone's page: a grey button, and under it: the Wi-Fi is too weak here, move closer to the router, this plays again by itself"><br>
+  Left: a muted speaker, an iPad that isn't connected and an iPhone on weak Wi‑Fi. Right: that iPhone.
+</p>
 
 macOS asks for permissions the first time:
 
@@ -611,18 +626,13 @@ Updated with every change.
 - Renamed from Speaker Sync to SoundMaxxing; settings and paired iPhones and iPads carry over.
 - In the Dock: clicking it (or opening the app) opens the panel; at login it stays in the menu bar.
 - One-line uninstall (`uninstall.sh`, or Options > Uninstall SoundMaxxing…).
-- Logo: the founder's hand-drawn S (with its line through it) and two-loop M, redrawn as a monogram
-  from circles and their tangents: one stroke weight (a tenth of the height), upright, the same
-  height, two identical loops that cross their stems low, and at least a stroke of space everywhere,
-  so it stays clear at small sizes. The S's line hangs from its top curve and stops short of the
-  bottom, so it reads less like a dollar sign ([`docs/logo`](docs/logo): `make-logo.mjs` draws it,
-  `render-icons.mjs` makes the app icon).
 - Load test written up with the setup, charts, the per-step results, how the limit is set, and the
   trade-offs.
 - Colours: the panel keeps macOS's own (your accent colour, orange for the microphone); the logo is
   black and white, and the iPhone and iPad page and these pictures use Apple's system blue, black,
   white and grey.
-- Pictures for this page come from the app itself (`SOUNDMAXXING_DEMO`, with example devices).
+- Pictures for this page come from the app itself (`SOUNDMAXXING_DEMO`, with example devices) and
+  the real iPhone page; `docs/images/make-pictures.mjs` takes them all.
 - How it compares: checked against each maker's own documentation, with a source for every app. That
   corrected Airfoil, which does keep its speakers in sync by itself. The app names stand upright so the
   table fits a phone, and the details sit under it.
@@ -812,6 +822,20 @@ Updated with every change.
   stays, as the panel's other questions do, until the device has paired, when it closes by itself; if
   AirDrop's window closed the panel, the panel opens again when AirDrop is done. AirDrop tried on an
   iPhone and an iPad: each opened the link and paired.
+- A new logo, from the founder's new sketch: a sharp M whose second rise crosses its first drop (the
+  X inside the M), in an S made of two U's, one upright at the bottom left and one upside down at the
+  top right. The bottom U's inner arm crosses the M's long rise, the second X; the top U's inner leg
+  hangs into the M between its points and crosses nothing. Redrawn from circles and straight lines:
+  one stroke weight with round ends, leaning back 6 degrees as in the sketch, and at least a stroke of
+  white between strokes (the script checks), so it stays clear at small sizes; for that, the top U's
+  inner leg stops a little higher than in the sketch ([`docs/logo`](docs/logo): `make-logo.mjs` draws
+  it, `render-icons.mjs` makes the app icon). It's the app icon, this page's icon, and the icon in the
+  panel's + card.
+- New pictures on this page: the panel as it is now (one speaker in front of each slider, which mutes
+  it), the microphone question, the picture at the top, and new ones of the + card, of the lines under
+  devices that can't play well next to that iPhone's page, and of Options. The lip-sync pictures have
+  the new icon. `docs/images/make-pictures.mjs` takes them all from the demo mode (new scenes: `add`,
+  `trouble`, `options`) and the real page in Chrome, so they can be taken again after a change.
 
 **Next**
 
@@ -868,15 +892,6 @@ needs Node.js 20 or later and Google Chrome, and doesn't touch the installed app
      (`mSampleTime`, `mHostTime`, `mRateScalar`) for a minute from a silent IO proc, and compare them with
      `/usr/bin/log show --last 2m --predicate 'process == "bluetoothd" AND eventMessage CONTAINS "Slowdown"'`.
    - Done when: either `maintain` uses that signal, or the README says the clock doesn't show it.
-6. **Retake the panel pictures.**
-   - Why: `docs/images/panel-dark.png`, `hero.png` and `microphone-dark.png` show a speaker at each end
-     of every slider; the panel now has one, in front of the slider, that mutes.
-   - How: `SOUNDMAXXING_DEMO=panel-dark build/SoundMaxxing.app/Contents/MacOS/SoundMaxxing` shows the
-     panel with example devices and prints its window number (see `TestOptions.swift`); capture it with
-     `screencapture -o -l <number> docs/images/panel-dark.png`. Do the same with `microphone-dark`.
-     `hero.png` puts the panel next to the phone page; the script that made it isn't in the repository,
-     so add yours to `docs/` when you remake it.
-   - Done when: the pictures match the panel, and `hero.png` can be remade from the repository.
 
 ## License
 

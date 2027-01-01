@@ -17,9 +17,9 @@ import Foundation
 /// - `SOUNDMAXXING_NETWORK_KEY=<name>`: treat the network as this one, so tests don't touch the real
 ///   network's device limit.
 /// - `SOUNDMAXXING_PORT_OFFSET=<n>`: use other ports (for tests next to the running app).
-/// - `SOUNDMAXXING_DEMO=panel|syncing|microphone` (add `-light` or `-dark`): show the panel with example
-///   devices, for the README's pictures. Touches no sound device and connects nothing; prints the window
-///   numbers.
+/// - `SOUNDMAXXING_DEMO=panel|syncing|microphone|add|trouble|options` (add `-light` or `-dark`): show the
+///   panel with example devices, for the README's pictures (`docs/images/make-pictures.mjs` takes them).
+///   Touches no sound device and connects nothing; prints the window numbers.
 /// - `SOUNDMAXXING_TEST_API=1`: the local API's endpoints for measurements and screenshots (`/api/bulk`,
 ///   `/api/bulkstop`, `/api/priority`, `/api/capturefind`, `/api/showpanel`), used by the load test and by
 ///   `Driver/tests`.
