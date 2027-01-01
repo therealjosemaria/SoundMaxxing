@@ -166,7 +166,7 @@ handles AirPlay and Cast.
 
 ## Install
 
-**One step, free.** Paste this in Terminal and press Return:
+**One step.** Paste this in Terminal and press Return:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/therealjosemaria/SoundMaxxing/main/install.sh | bash
