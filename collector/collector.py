@@ -24,6 +24,50 @@ MAX_PER_HOUR = 30              # from everyone together
 MAX_PER_SENDER_PER_HOUR = 3
 MAX_NEW_ISSUES_PER_DAY = 5
 MAX_FILES = 2000               # oldest go first
+APP_NAME, BUNDLE_ID = "SoundMaxxing", "io.github.therealjosemaria.SoundMaxxing"
+
+# The IDs of every released build (each release carries build-ids.txt: "version arch UUID" per line).
+# macOS writes the crashed build's ID into its crash report, so a report must come from one of them.
+builds, builds_checked = {}, 0.0
+
+
+def released_builds():
+    global builds_checked
+    if time.time() - builds_checked < 600:
+        return builds
+    builds_checked = time.time()
+    try:
+        request = urllib.request.Request(f"https://api.github.com/repos/{REPO}/releases?per_page=100",
+                                         headers={"Accept": "application/vnd.github+json", "User-Agent": "soundmaxxing-collector"})
+        with urllib.request.urlopen(request, timeout=20) as response:
+            releases = json.load(response)
+        for release in releases:
+            tag = release.get("tag_name", "")
+            if tag in builds:
+                continue
+            asset = next((a for a in release.get("assets", []) if a.get("name") == "build-ids.txt"), None)
+            if asset is None:
+                continue
+            with urllib.request.urlopen(asset["browser_download_url"], timeout=20) as response:
+                lines = response.read().decode().split("\n")
+            builds[tag] = {(parts[0], parts[2].upper()) for parts in (line.split() for line in lines) if len(parts) == 3}
+    except Exception as error:
+        print("couldn't read the releases:", error, flush=True)
+    return builds
+
+
+def genuine(report):
+    """A crash report macOS wrote for a released SoundMaxxing build, and nothing else."""
+    try:
+        header = json.loads(report["crash"].split("\n", 1)[0])
+    except Exception:
+        return False
+    if header.get("app_name") != APP_NAME or header.get("bundleID", BUNDLE_ID) != BUNDLE_ID:
+        return False
+    version, build_id = str(header.get("app_version", "")), str(header.get("slice_uuid", "")).upper()
+    if report.get("app") != version:
+        return False
+    return any((version, build_id) in ids for ids in released_builds().values())
 
 lock = threading.Lock()
 recent, by_sender = [], {}
@@ -143,6 +187,8 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             return self.reply(400, "bad report")
         report = {k: report.get(k, "")[:400_000] if isinstance(report.get(k, ""), str) else "" for k in ("app", "build", "macos", "model", "crash", "log")}
+        if not genuine(report):
+            return self.reply(403, "not a crash report from a released SoundMaxxing build")
         report_id = time.strftime("%Y%m%d-%H%M%S-") + hashlib.sha1(os.urandom(8)).hexdigest()[:6]
         what, frames = parse_crash(report["crash"])
         with lock:

@@ -79,6 +79,11 @@ if [[ "$MODE" == "release" ]]; then
   rm -f build/SoundMaxxing.zip
   ditto -c -k --keepParent --norsrc --noextattr --noqtn --noacl "$APP" build/SoundMaxxing.zip  # no Mac-only extras
   echo "Built build/SoundMaxxing.zip"
+  # The build's IDs (one per kind of Mac), attached to the release: the crash report collector accepts
+  # only reports from these builds (see collector/README.md).
+  VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist")
+  dwarfdump --uuid "$BIN" | awk -v v="$VERSION" '{gsub(/[()]/, "", $3); print v, $3, $2}' > build/build-ids.txt
+  echo "Built build/build-ids.txt"
 fi
 
 if [[ "$MODE" == "install" ]]; then
