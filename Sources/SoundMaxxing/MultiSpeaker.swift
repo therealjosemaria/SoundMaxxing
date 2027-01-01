@@ -221,6 +221,7 @@ final class MultiSpeaker {
     func startServing() {
         LegacyDevice.removeIfPresent()
         Self.migrateLevels()
+        Self.dropStuckPageCorrections()
         UserDefaults.standard.removeObject(forKey: "hardwareTracked")  // from an earlier build
         // Devices allowed by 1.0.5 or earlier pair again with the code: their IDs went over the network in
         // the clear, so an ID alone proves nothing (see `Pairing`).
@@ -753,9 +754,26 @@ final class MultiSpeaker {
 
     /// An iPhone's or iPad's delay beyond its timestamps: what its browser reports of its own output delay
     /// (Safari 18.4 and later; much more with Bluetooth headphones), or a typical delay if the browser
-    /// doesn't report it, plus any correction made by hand.
+    /// doesn't report it, plus its correction (measured by Sync, or set by hand). The total can be below
+    /// zero: the device then plays later than its timestamps say. (Until 1.0.13 it stopped at zero, so a
+    /// Sync couldn't move a device whose correction had gone below its report, in either direction.)
     private func pageHiddenMs(_ id: String) -> Double {
-        max(0, (Settings.hiddenMs[id] ?? 0) + (reportedOutputMs[id] ?? Timing.pageMs))
+        (Settings.hiddenMs[id] ?? 0) + (reportedOutputMs[id] ?? Timing.pageMs)
+    }
+
+    /// Until 1.0.13 an iPhone's or iPad's delay stopped at zero (see `pageHiddenMs`), so a Sync that heard
+    /// one early lowered its correction without moving it, and later Syncs added to that without moving it
+    /// either (an iPhone had -108 ms stored, which cancelled its own 21 ms report and then some). Those
+    /// negative corrections can't be trusted: they're dropped, once, and the device goes by its own
+    /// report until the next Sync measures it.
+    static func dropStuckPageCorrections() {
+        let store = UserDefaults.standard
+        guard !store.bool(forKey: "stuckPageCorrectionsDropped") else { return }
+        let pages = Set(Settings.pageNames.keys).union(PairedPages.ids).union(Settings.tickedPages)
+        let stored = Settings.hiddenMs
+        let kept = stored.filter { !(pages.contains($0.key) && $0.value < 0) }
+        if kept.count != stored.count { Settings.hiddenMs = kept }
+        store.set(true, forKey: "stuckPageCorrectionsDropped")
     }
 
     /// Reads what each playing iPhone and iPad reports of its own output delay.
@@ -775,16 +793,29 @@ final class MultiSpeaker {
 
     private func updateDelayLocked(fromScratch: Bool = false) {
         // A page plays at (shared delay - its hidden delay), and needs that to be more than the time its
-        // chunks take to arrive (which it reports) plus a margin for Wi‑Fi hiccups. What a page reports is
-        // capped: a device that needs more than a second can't keep up anyway (`WiFiGuard` sees it as
-        // strained and pauses it if it keeps breaking up), and it mustn't hold everyone else back.
+        // chunks take to arrive (which it reports) plus a margin for Wi‑Fi hiccups.
         let ticked = Set(Settings.tickedPages)
         let pages = server.speakers.filter { ticked.contains($0.id) }
         let pagesNeed = pages.map { page in
-            min(max(page.stats["needMs"] ?? 130, 0), Self.maxPageNeedMs) + Self.wifiMarginMs + pageHiddenMs(page.id)
+            Self.pageNeedMs(page.stats) + Self.wifiMarginMs + pageHiddenMs(page.id)
         }.max()
         engine.updateDelay(pagesNeedMs: pagesNeed ?? 0, fromScratch: fromScratch)
     }
+
+    /// What an iPhone or iPad needs for its sound to arrive, from its latest report (ms). Capped: a device
+    /// that needs more than a second can't keep up anyway (`WiFiGuard` sees it as strained and pauses it if
+    /// it keeps breaking up), and it mustn't hold everyone else back. A device that hasn't reported yet,
+    /// isn't playing or has stopped reporting (Safari slows the timers of a page that isn't on screen)
+    /// counts as needing a typical 130 ms: its last report could be from a bad moment, and following it
+    /// held every device a second late until that device reported again.
+    static func pageNeedMs(_ stats: [String: Double]) -> Double {
+        let current = (stats["ageMs"] ?? .infinity) < staleReportMs && (stats["soundRunning"] ?? 0) > 0
+        guard current, let need = stats["needMs"], need.isFinite else { return 130 }
+        return min(max(need, 0), maxPageNeedMs)
+    }
+
+    /// An iPhone's or iPad's report older than this is out of date: it reports every 2 seconds while it plays.
+    static let staleReportMs = 6000.0
 
     // MARK: - Sync All Speakers (one click, never by listening)
 

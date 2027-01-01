@@ -710,6 +710,16 @@ Updated with every change.
 - The local API (command line, Control Center switch) answers only requests addressed to 127.0.0.1
   or localhost, which stops a website that points its own name at the Mac ([DNS rebinding](https://en.wikipedia.org/wiki/DNS_rebinding)), and it
   checks its numbers. Its test endpoints need `SOUNDMAXXING_TEST_API=1`.
+- Sync lines up iPhones and iPads in both directions. A device's timing correction stopped at zero, so
+  once a Sync had heard a device early, later Syncs couldn't move it either way. An iPhone kept a
+  −108 ms correction that cancelled its own 21 ms output delay, so it played at least 21 ms behind the
+  other speakers, and Sync couldn't fix it. Corrections now apply in full; the stuck ones are dropped
+  once, and the device goes by its own report until the next Sync. Checked against the real server
+  code (25 checks) and on this Mac, where the iPhone is now timed 21 ms earlier.
+- A device that stops reporting no longer holds every device back. Safari slows the timers of a page
+  that isn't on screen, so its reports can pause; an iPhone's last report, from a moment its sound
+  arrived a second late, kept every device 1.09 s late until it reported again. A report older than
+  6 seconds now counts as a new device's typical 130 ms.
 
 **Next**
 
