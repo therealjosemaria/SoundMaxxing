@@ -16,7 +16,8 @@
   <a href="#install">Install in two steps</a> ·
   <a href="#use">Use</a> ·
   <a href="#how-it-works">How it works</a> ·
-  <a href="#load-test">Load test</a>
+  <a href="#load-test">Load test</a> ·
+  <a href="#questions">Questions</a>
 </p>
 
 <p align="center">
@@ -489,6 +490,31 @@ On an older router, 2.4 GHz or a weak signal, expect a lower limit: the test abo
   don't fit, leftmost first. ⌘-drag another icon off the menu bar to make room, then ⌘-drag
   SoundMaxxing's next to Control Center to keep it in view.
 
+## Questions
+
+**How do I play my Mac's sound on two Bluetooth speakers at once?**
+Pair both with the Mac, tick them in SoundMaxxing's panel and turn on Multi-Speaker. Each speaker is
+fed early by its own delay, so they play together instead of echoing. macOS's own Multi-Output Device
+also plays to several, but in our use they echoed.
+
+**Can I use my iPhone or iPad as a speaker for my Mac?**
+Yes. Click **+** in the panel, scan the code with its camera and tap play. It plays in Safari, with
+no app to install, in sync with the other speakers.
+
+**Is there a free alternative to Airfoil?**
+SoundMaxxing is free and open source (MIT). It plays to the Mac's speakers, Bluetooth speakers,
+displays and TVs, and iPhones and iPads; unlike Airfoil, not to Sonos or Chromecast. See
+[How it compares](#how-it-compares).
+
+**Does it work with Spotify, YouTube and Apple Music?**
+Yes, and with any other app: it plays everything the Mac plays.
+
+**Why is video ahead of the sound with a Bluetooth speaker?**
+The speaker's own delay. Options › Lip Sync for Video makes video players wait for your speakers.
+
+**Does it need the internet or an account?**
+No. The Mac and your iPhones and iPads talk over your own Wi‑Fi; nothing is sent anywhere.
+
 ## Progress
 
 Updated with every change.
@@ -608,6 +634,9 @@ Updated with every change.
   page that isn't playing runs nothing at all. The 2-second timing check stays: it's what notices a
   stalled capture, a sample rate change or a struggling device within a couple of seconds.
 - Options shows the version at the bottom.
+- The repository says what it is in the words people search for: a description that starts "Free
+  macOS menu bar app", 17 topics (bluetooth-speakers, multi-output, airfoil-alternative and more),
+  and a Questions section with the questions people ask.
 - Fine-Tune Timing left Options: timing is automatic, and Sync measures what devices don't report. It
   stays on the command line (`soundmaxxing shift`, `reset-timing`).
 - Renaming an iPhone or iPad works like renaming a file in Finder. Click its name (it's highlighted
