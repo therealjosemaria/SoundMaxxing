@@ -1010,7 +1010,13 @@ private struct OptionsView: View {
         }
         Divider().padding(.horizontal, 8).padding(.vertical, 4)
         OptionRow(title: "Uninstall SoundMaxxing…") { close(); model.uninstall() }
+        Text("Version \(Self.version)")
+            .font(.system(size: 11)).foregroundStyle(.secondary)
+            .padding(.horizontal, 30).padding(.top, 4).padding(.bottom, 3)
+            .accessibilityLabel("SoundMaxxing version \(Self.version)")
     }
+
+    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
 
     @ViewBuilder private var timingPage: some View {
         OptionRow(title: "Fine-Tune Timing", back: true) { timing = false }

@@ -61,7 +61,9 @@ final class PageFeed {
     }
 }
 
-/// Runs the feeds the connected pages need, every 5 ms, on its own queue (not the audio thread).
+/// Runs the feeds the connected pages need, every 10 ms while one plays, on its own queue (not the audio
+/// thread). A chunk is 21 ms of sound and each run makes every chunk that's ready, so this adds at most
+/// 10 ms before a chunk leaves (every 5 ms made twice the wake-ups for 5 ms less).
 final class PageFeeds {
     private let queue = DispatchQueue(label: "soundmaxxing.feeds", qos: .userInteractive)
     private var feeds: [Double: PageFeed] = [:]
@@ -85,7 +87,7 @@ final class PageFeeds {
             for rate in rates where self.feeds[rate] == nil { self.feeds[rate] = PageFeed(rate: rate, captureRate: engine.capture.rate) }
             guard self.timer == nil else { return }
             let timer = DispatchSource.makeTimerSource(queue: self.queue)
-            timer.schedule(deadline: .now(), repeating: .milliseconds(5), leeway: .milliseconds(1))
+            timer.schedule(deadline: .now(), repeating: .milliseconds(10), leeway: .milliseconds(2))
             timer.setEventHandler { [weak self] in self?.tick() }
             timer.resume()
             self.timer = timer

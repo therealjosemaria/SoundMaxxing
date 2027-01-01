@@ -101,7 +101,7 @@ enum LegacyDevice {
 /// reconnecting, a sample rate change, an iPad switching to Bluetooth headphones, Wi‑Fi getting slower.
 ///
 /// Nothing runs on a timer unless it plays. Off, it waits for a click, a device or the network. On, it checks
-/// timing every 2 seconds (`maintain`); volume changes arrive as notifications from macOS. When no app has
+/// timing every 2 seconds and other apps every 10 (`maintain`); volume changes arrive as notifications. When no app has
 /// played for a minute it rests (`rest`): speakers and capture stop, so macOS's sound service idles and
 /// the Mac can sleep, and it starts again the moment an app plays.
 ///
@@ -171,8 +171,9 @@ final class MultiSpeaker {
     private lazy var otherApps = OtherApps(queue: queue)
     /// Resting: on, but with speakers and capture stopped because no app plays (see `rest`).
     private(set) var resting = false
-    /// When another app was last seen playing (host ms).
+    /// When another app was last seen playing (host ms), and when that was last checked.
     private var otherAppPlayedMs = 0.0
+    private var otherAppsCheckedMs = 0.0
     /// How long nothing has to play before it rests.
     static let restAfterSeconds = 60.0
     /// The own volume of each speaker whose slider is its own volume, watched while it plays.
@@ -1121,8 +1122,11 @@ final class MultiSpeaker {
         maintainLipSync()
         applyGains()
         guardWiFi()
-        // No other app has played for a minute: rest.
+        // No other app has played for a minute: rest. Asked every 10 seconds (it reads every sound process,
+        // and only decides when to rest).
         let now = HostClock.nowMs
+        guard now - otherAppsCheckedMs >= 9_500 else { return }
+        otherAppsCheckedMs = now
         if OtherApps.anyPlaying() {
             otherAppPlayedMs = now
         } else if now - otherAppPlayedMs > Self.restAfterSeconds * 1000 {

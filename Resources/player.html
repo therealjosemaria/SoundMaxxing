@@ -532,13 +532,14 @@ function connect() {
         // Lock onto the Mac's clock afresh (it may have drifted while nothing played).
         pings.length = 0;
         for (let i = 0; i < 10; i++) setTimeout(ping, i * 100);
-        setTimeout(report, 1200);
+        startLoops();
       }
       if (typeof message.name === "string" && message.name !== deviceName) { deviceName = message.name; $("name").textContent = deviceName; }
       if (output && typeof message.volume === "number") output.gain.setTargetAtTime(message.volume, ctx.currentTime, 0.05);
       pageState = message.state || (enabled ? "on" : "off");
       if (!enabled) resetPlayback();
       showState();
+      updateMediaSession();
     } else if (message.type === "resync") resync();
     else if (message.type === "bulk") startBulk(message.bytes, message.streams);
     else if (message.type === "bulkstop") stopBulk();
@@ -633,17 +634,14 @@ function updateMediaSession() {
 }
 
 // While it plays: a ping every second (to stay locked to the Mac's clock) and a report every 2 seconds.
-// Otherwise it sends nothing: the Mac tells it when to play, and it locks on again then.
-function pingLoop() {
-  if (enabled) ping();
-  setTimeout(pingLoop, enabled ? 1000 : 5000);
-}
-pingLoop();
-function reportLoop() {
-  showState();
-  updateMediaSession();
-  if (enabled) report();
-  setTimeout(reportLoop, enabled ? 2000 : 5000);
+// Otherwise nothing runs and nothing is sent: the Mac says when to play, and it locks on again then.
+let loops = 0;
+function startLoops() {
+  const mine = ++loops;
+  const pingLoop = () => { if (mine !== loops || !enabled) return; ping(); setTimeout(pingLoop, 1000); };
+  const reportLoop = () => { if (mine !== loops || !enabled) return; report(); showState(); updateMediaSession(); setTimeout(reportLoop, 2000); };
+  setTimeout(pingLoop, 1000);
+  setTimeout(reportLoop, 1200);
 }
 function report() {
   if (socket && socket.readyState === WebSocket.OPEN) {
@@ -656,7 +654,6 @@ function report() {
       soundRunning: ctx && ctx.state === "running" ? 1 : 0 }));
   }
 }
-reportLoop();
 
 // --- Start (needs a tap: browsers only allow sound after the user asks for it) ------
 function silentWavURL() {

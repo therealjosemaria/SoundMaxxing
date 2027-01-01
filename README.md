@@ -291,14 +291,23 @@ soundmaxxing uninstall       # remove everything
   assumed to take 200 ms in all, of which macOS reports part. While it plays, every two seconds
   SoundMaxxing reads all of this again and follows any change, such as a speaker reconnecting or a
   sample rate change.
-- **What runs when:** off, nothing runs on a timer: SoundMaxxing waits for a click, a device or the
-  network, and connected iPhones and iPads send nothing either. On, it checks timing every two seconds,
-  and volume changes (the volume keys, a speaker's own buttons) come from macOS as they happen, with no
-  checking in between. Each playing iPhone or iPad sends a ping every second and a short report every
-  two seconds. When no app has played for a minute, it rests: speakers and capture stop, so macOS's
-  sound service idles and the Mac can sleep. It starts again about half a second after an app starts
-  playing; the Mac's output is muted for that moment, so nothing comes out undelayed. The panel reads
-  the devices every two seconds only while it's open.
+- **What runs when:** only what keeps it in sync, each as seldom as that allows.
+
+  | What | How often | Why |
+  | --- | --- | --- |
+  | Multi-Speaker off | Nothing | Waits for a click, a device or the network |
+  | Timing check | Every 2 s while playing | Follows reconnects, sample rate changes, dropouts, Wi‑Fi strain |
+  | Other apps | Every 10 s while playing | Rests after a minute with no sound |
+  | Resting | Nothing | Wakes about 0.5 s after an app plays |
+  | Volume | When it changes | macOS reports the volume keys and a speaker's own buttons |
+  | Sound to iPhones and iPads | Every 10 ms while one plays | Each 21 ms chunk leaves within 10 ms |
+  | A playing iPhone or iPad | Ping each second, report every 2 s | Stays locked to the Mac's clock |
+  | One that isn't playing | Nothing | The Mac says when to play |
+  | Panel | Every 2 s while open | Shows what's playing |
+  | Lip-sync output | Heartbeat each second while on | Goes away within 5 s if the app quits |
+
+  While it rests, the Mac's output is muted for the half second it takes to start again, so nothing
+  comes out undelayed.
 - **Sync with the microphone:** every device, and one reference (the Mac's own speakers when they
   play), plays a quiet 30 ms click, 250 ms apart. The microphone is recorded inside the capture (never
   started on its own: on macOS 26.6 that froze the audio service), so the clicks and the recording
@@ -589,6 +598,12 @@ Updated with every change.
   ping a second and a report every two seconds), and the microphone's 3 MB buffer exists only while
   it listens.
 - The shared delay has room for AirPlay speakers (about 2 s); it's capped at 3 s.
+- Every timer checked against what it's for (see "What runs when" above): sound for iPhones and iPads
+  is prepared every 10 ms instead of every 5 (half the wake-ups, and a chunk leaves at most 10 ms
+  after it's captured), other apps are checked every 10 s instead of every 2, and an iPhone or iPad
+  page that isn't playing runs nothing at all. The 2-second timing check stays: it's what notices a
+  stalled capture, a sample rate change or a struggling device within a couple of seconds.
+- Options shows the version at the bottom.
 - The local API (command line, Control Center switch) answers only requests addressed to 127.0.0.1
   or localhost, which stops a website that points its own name at the Mac (DNS rebinding), and it
   checks its numbers. Its test endpoints need `SOUNDMAXXING_TEST_API=1`.
