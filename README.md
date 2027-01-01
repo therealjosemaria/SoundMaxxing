@@ -331,7 +331,10 @@ soundmaxxing uninstall       # remove everything
   started on its own: on macOS 26.6 that froze the audio service), so the clicks and the recording
   share one clock. Each device is corrected by how far its click arrived from the reference's. The
   music pauses for about a second. A Bluetooth speaker's measurement is kept only while it stays
-  connected (restarting SoundMaxxing keeps it). Turning the microphone on and off restarts the capture,
+  connected (restarting SoundMaxxing keeps it). When macOS's sound service restarts (installing or
+  removing the lip-sync driver restarts it), the speaker gets a new device number, so it goes back to
+  the typical Bluetooth delay until the next Sync (for the JBL Flip 6 measured here, about 30 ms
+  late). Turning the microphone on and off restarts the capture,
   and for that moment the apps' sound would come out of the Mac's own output undelayed, so that output
   is muted until the new capture is running (the same for a sample rate change).
 - **Sync without the microphone:** reads every delay again, starts each speaker's stream afresh
@@ -352,7 +355,10 @@ soundmaxxing uninstall       # remove everything
   Mac's own speakers sit next to its microphone, so their reading is lowered by 9 dB.
 - **iPhones and iPads:** the page locks to the Mac's clock with ping round trips. Safari 18.4 and later
   report their own output delay (much longer with Bluetooth headphones), and the Mac sends that
-  device's sound that much earlier. Older versions get a typical 30 ms.
+  device's sound that much earlier. Older versions get a typical 30 ms. A report can fall short: the
+  iPad tested here takes 17 ms longer than it reports (between 16.9 and 17.6 ms in every microphone
+  Sync so far), while the iPhone's report is right to 1 ms. Sync with the microphone measures the
+  difference and remembers it for each device, so one Sync is enough.
 - **Sound quality:** every conversion uses a 64-tap [windowed-sinc](https://en.wikipedia.org/wiki/Sinc_filter) interpolator, flat to about 20 kHz
   with unwanted tones below −94 dB. A speaker on the same clock as the capture (normally the Mac's own)
   gets the samples exactly, with no conversion. iPhones and iPads get their sound already converted
@@ -730,10 +736,6 @@ Updated with every change.
 
 **Next**
 
-- Restarting macOS's sound service gives a Bluetooth speaker a new device number, so its measured
-  timing is dropped: keep it while the Bluetooth link stays up.
-- Sync keeps finding the iPad's own delay report 17 ms short (17.6, 17.3 and 17.1 ms) and the iPhone's
-  right (1 ms). If other iPads are short by about that much, correct it automatically.
 - Check that the router honours the priority mark (a test with the iPad in a far room).
 - An iPhone or iPad that Safari holds back in the background raises every device's delay, up to
   1.1 s, and still skips. Decide whether everyone should wait for it.
