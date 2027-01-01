@@ -58,6 +58,13 @@ enum Settings {
         get { store.object(forKey: "askBeforeMicrophone") as? Bool ?? true }
         set { store.set(newValue, forKey: "askBeforeMicrophone") }
     }
+    /// Names given to Mac speakers in the panel, by UID. macOS keeps its own name for each.
+    static var speakerNames: [String: String] {
+        get { store.dictionary(forKey: "speakerNames") as? [String: String] ?? [:] }
+        set { store.set(newValue, forKey: "speakerNames") }
+    }
+    /// What SoundMaxxing calls a Mac speaker: the name given in the panel, or macOS's (`macOSName`).
+    static func speakerName(_ uid: String, or macOSName: String) -> String { speakerNames[uid] ?? macOSName }
     /// Each iPhone's and iPad's name: "iPad 1", "iPhone 2" until it's renamed on the Mac.
     static var pageNames: [String: String] {
         get { store.dictionary(forKey: "pageNames") as? [String: String] ?? [:] }
@@ -222,8 +229,9 @@ final class MultiSpeaker {
     private var lipSyncClockFailed = false
     /// When `maintain` may try starting again after a failed start (host ms).
     private var retryStartAtMs = 0.0
-    /// The Bluetooth speakers connected at the last check (see `maintain`).
-    private var bluetoothSpeakers: Set<String>?
+    /// When a Bluetooth speaker SoundMaxxing plays last shared the Mac's Bluetooth with another one that
+    /// played (host ms; see `maintain`).
+    private var bluetoothSharedAtMs: Double?
 
     // MARK: - On and off
 
@@ -304,7 +312,7 @@ final class MultiSpeaker {
     }
 
     private func startEngine() -> String? {
-        bluetoothSpeakers = nil  // speakers start afresh anyway
+        bluetoothSharedAtMs = nil  // speakers start afresh anyway
         // macOS's System Audio Recording permission: asked first, and the capture starts once it's
         // answered, instead of macOS's own question at the start freezing the panel meanwhile.
         switch AudioCapturePermission.status {
@@ -859,7 +867,7 @@ final class MultiSpeaker {
         let stored = Settings.hiddenMs
         var lines = engine.outputs.map { uid, output -> String in
             let source = stored[uid] != nil ? "fine-tuned by hand" : Timing.typicalHiddenMs(output.device, uid: uid).source
-            return String(format: "%@ · %.0f ms · %@", Audio.name(of: output.device) ?? uid, output.latencyTicks / HostTicks.perMs, source)
+            return String(format: "%@ · %.0f ms · %@", speakerName(output), output.latencyTicks / HostTicks.perMs, source)
         }.sorted()
         let ticked = Set(Settings.tickedPages)
         for page in server.speakers where ticked.contains(page.id) {
@@ -957,6 +965,18 @@ final class MultiSpeaker {
     /// Names earlier versions used (typed on the page); they're replaced by numbered ones.
     private static let oldDefaultNames: Set<String> = ["iPad", "iPhone", "Android", "Browser", "iPhone or iPad", "Device"]
 
+    /// Renames a Mac speaker within SoundMaxxing (in the panel, Sync's results and the command line); macOS
+    /// keeps its own name. An empty name goes back to macOS's.
+    func renameSpeaker(_ uid: String, to newName: String) {
+        let name = String(newName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(32))
+        var names = Settings.speakerNames
+        names[uid] = name.isEmpty ? nil : name
+        Settings.speakerNames = names
+    }
+
+    /// What SoundMaxxing calls a playing speaker.
+    func speakerName(_ output: DeviceOutput) -> String { Settings.speakerName(output.uid, or: Audio.name(of: output.device) ?? output.uid) }
+
     /// Renames an iPhone or iPad on the Mac; it shows the new name too. An empty name changes nothing.
     func renamePage(_ id: String, to newName: String) {
         let name = String(newName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(32))
@@ -1050,12 +1070,19 @@ final class MultiSpeaker {
 
     func isMuted(_ id: String) -> Bool { Settings.muted.contains(id) }
 
-    /// The Bluetooth speakers playing now, when there's more than one: they share the Mac's Bluetooth, and
-    /// macOS then keeps changing their delay (a JBL's, 60 to 130 times a minute next to AirPods), which can
-    /// make them crackle and drift out of time.
+    /// The Bluetooth speakers SoundMaxxing plays while another one plays too (for it or anything else): they
+    /// share the Mac's Bluetooth, and macOS then keeps slowing one's sound (see `maintain`), which can make it
+    /// crackle and drift out of time.
     func bluetoothSharing() -> Set<String> {
-        let bluetooth = Set(Audio.outputDevices().filter(\.isBluetooth).map(\.uid)).intersection(engine.outputs.keys)
-        return bluetooth.count > 1 ? bluetooth : []
+        let running = runningBluetooth()
+        return running.count > 1 ? running.intersection(engine.outputs.keys) : []
+    }
+
+    /// The Bluetooth speakers playing on this Mac now, for SoundMaxxing or anything else.
+    private func runningBluetooth() -> Set<String> {
+        Set(Audio.outputDevices().filter { device in
+            device.isBluetooth && Audio.value(device.id, kAudioDevicePropertyDeviceIsRunningSomewhere, or: UInt32(0)) != 0
+        }.map(\.uid))
     }
 
     /// A paired iPhone or iPad pressed Play (explicit) or has just been started: it starts playing, turning
@@ -1196,13 +1223,20 @@ final class MultiSpeaker {
             }
         } else {
             let hidden = speakerHiddenMs()
-            // Another Bluetooth speaker connected or left (AirPods out of their case, say): the ones that play
-            // on start their streams afresh. macOS can leave a Bluetooth speaker playing alongside another
-            // in a bad state: a JBL hissed over the music after AirPods came and went, until it reconnected.
-            let bluetooth = Set(Audio.outputDevices().filter(\.isBluetooth).map(\.uid))
-            let restart = bluetoothSpeakers.map { $0 == bluetooth ? [] : bluetooth.intersection($0).intersection(engine.outputs.keys) } ?? []
-            bluetoothSpeakers = bluetooth
-            if !restart.isEmpty { Log.note("a Bluetooth speaker came or went: \(restart.count) restarted") }
+            // Two Bluetooth speakers playing at once: their packets queue up on the Mac's one radio, and macOS
+            // slows the sound it delivers to one of them to let its queue drain, over and over (a JBL's, up to
+            // 190 times a minute next to AirPods). It can stay that way after the other stops, hissing over
+            // the music, until its stream starts afresh, as turning it off and on does. So that happens by
+            // itself, 15 seconds after the other one stops (macOS took 14 to let go of AirPods).
+            let ours = Set(engine.outputs.keys).intersection(Audio.outputDevices().filter(\.isBluetooth).map(\.uid))
+            var restart: Set<String> = []
+            if !ours.isEmpty && runningBluetooth().count > 1 {
+                bluetoothSharedAtMs = HostClock.nowMs
+            } else if let shared = bluetoothSharedAtMs, HostClock.nowMs - shared >= 15_000 {
+                bluetoothSharedAtMs = nil
+                restart = ours
+            }
+            if !restart.isEmpty { Log.note("Bluetooth no longer shared: \(restart.count) speaker started afresh") }
             lock.lock()
             if !restart.isEmpty { engine.restart(restart, speakers: connectedSpeakers(), hiddenMs: hidden) }
             let started = engine.setSpeakers(connectedSpeakers(), hiddenMs: hidden)
@@ -1286,7 +1320,7 @@ final class MultiSpeaker {
             let speakers = engine.outputs.map { uid, output -> [String: Any] in
                 let typical = Timing.typicalHiddenMs(output.device, uid: uid)
                 let session = sessionHidden[uid].flatMap { $0.device == output.device ? $0.ms : nil }
-                return ["uid": uid, "name": Audio.name(of: output.device) ?? uid, "rate": output.rate, "ownVolumeDb": ownVolumeDb(of: uid),
+                return ["uid": uid, "name": speakerName(output), "rate": output.rate, "ownVolumeDb": ownVolumeDb(of: uid),
                         "ownVolume": Audio.volume(of: output.device) ?? -1, "level": level(of: uid),
                         "latencyMs": output.latencyTicks / HostTicks.perMs, "reportedMs": Audio.reportedLatencyMs(output.device),
                         "hiddenMs": session ?? stored[uid] ?? typical.ms,
@@ -1302,7 +1336,8 @@ final class MultiSpeaker {
                              "network": network,
                              "levels": Settings.levels, "captureRate": engine.capture.rate,
                              "masterGain": masterGain, "masterVolume": Audio.volume(of: Audio.defaultOutput) ?? -1,
-                             "masterDevice": Audio.name(of: Audio.defaultOutput) ?? "?", "streamError": problem ?? "", "speakers": speakers,
+                             "masterDevice": Audio.uid(of: Audio.defaultOutput).map { Settings.speakerName($0, or: Audio.name(of: Audio.defaultOutput) ?? "?") } ?? "?",
+                             "streamError": problem ?? "", "speakers": speakers,
                              "pages": pages, "url": StreamServer.pageURL,
                              "lipSync": ["installed": LipSyncOutput.isInstalled, "enabled": Settings.lipSyncEnabled,
                                          "on": lipSync.wanted && LipSyncOutput.device != nil && Audio.defaultOutput == LipSyncOutput.device,
@@ -1325,9 +1360,9 @@ final class MultiSpeaker {
         case "/api/volume":
             guard let key = query["name"], let value = query["value"].flatMap(Double.init), value.isFinite, (0...100).contains(value)
             else { return reply(400, json(["error": "usage: a name and a volume from 0 to 100"])) }
-            if let device = Audio.outputDevices().first(where: { $0.uid == key || $0.name.localizedCaseInsensitiveContains(key) }) {
+            if let device = Audio.outputDevices().first(where: { $0.matches(key) }) {
                 setLevel(device.uid, value / 100)
-                reply(200, json(["ok": true, "name": device.name]))
+                reply(200, json(["ok": true, "name": device.displayName]))
             } else if let target = server.speakers.first(where: { $0.id == key || $0.name.localizedCaseInsensitiveContains(key) }) {
                 setLevel(target.id, value / 100)
                 reply(200, json(["ok": true, "name": target.name]))
@@ -1338,9 +1373,9 @@ final class MultiSpeaker {
             // From the command line: mute (on=1) or unmute (on=0) one speaker, iPhone or iPad.
             guard let key = query["name"], !key.isEmpty else { return reply(400, json(["error": "usage: a name"])) }
             let on = query["on"] != "0"
-            if let device = Audio.outputDevices().first(where: { $0.uid == key || $0.name.localizedCaseInsensitiveContains(key) }) {
+            if let device = Audio.outputDevices().first(where: { $0.matches(key) }) {
                 setMuted(device.uid, on)
-                reply(200, json(["ok": true, "name": device.name, "muted": on]))
+                reply(200, json(["ok": true, "name": device.displayName, "muted": on]))
             } else if let target = server.speakers.first(where: { $0.id == key || $0.name.localizedCaseInsensitiveContains(key) }) {
                 setMuted(target.id, on)
                 reply(200, json(["ok": true, "name": target.name, "muted": on]))
@@ -1351,7 +1386,7 @@ final class MultiSpeaker {
             // From the command line: one device later (+) or earlier (−), in ms.
             guard let key = query["name"], let ms = query["ms"].flatMap(Double.init), ms.isFinite, abs(ms) <= 1000
             else { return reply(400, json(["error": "usage: a name and up to ±1000 ms"])) }
-            let id = Audio.outputDevices().first { $0.uid == key || $0.name.localizedCaseInsensitiveContains(key) }?.uid
+            let id = Audio.outputDevices().first { $0.matches(key) }?.uid
                 ?? server.speakers.first { $0.id == key || $0.name.localizedCaseInsensitiveContains(key) }?.id
             guard let id else { return reply(404, json(["error": "no speaker, iPhone or iPad matches"])) }
             shift(id, byMs: ms)
@@ -1376,9 +1411,17 @@ final class MultiSpeaker {
             server.setPriority(dscp: dscp, service: service)
             reply(200, json(["ok": true, "dscp": dscp, "service": service]))
         case "/api/rename":
-            guard let target = page(query), let name = query["name"] else { return reply(400, json(["error": "usage"])) }
-            renamePage(target.id, to: name)
-            reply(200, json(["ok": true, "name": Settings.pageNames[target.id] ?? name]))
+            // page=<iPhone or iPad> or device=<Mac speaker>, and the new name (empty: a speaker's macOS name).
+            let name = query["name"] ?? ""  // an empty value arrives as none
+            if let target = page(query) {
+                renamePage(target.id, to: name)
+                reply(200, json(["ok": true, "name": Settings.pageNames[target.id] ?? name]))
+            } else if let key = query["device"], !key.isEmpty, let device = Audio.outputDevices().first(where: { $0.matches(key) }) {
+                renameSpeaker(device.uid, to: name)
+                reply(200, json(["ok": true, "name": Settings.speakerName(device.uid, or: device.name)]))
+            } else {
+                reply(404, json(["error": "no speaker, iPhone or iPad matches"]))
+            }
         case "/api/showpanel":
             // Opens the panel (for screenshots of it): its window number and frame.
             guard let opener = panelOpener else { return reply(404, json(["ok": false])) }

@@ -17,6 +17,8 @@ enum Log {
     }()
 
     static func note(_ message: String) {
+        // Only the app writes it: test programs built from these sources have no bundle and leave it alone.
+        guard Bundle.main.bundleIdentifier != nil else { return }
         let line = "\(time.string(from: Date())) \(message)\n"
         queue.async {
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

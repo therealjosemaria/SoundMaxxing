@@ -15,6 +15,14 @@ struct OutputDevice {
 
     /// Has no inputs (no microphone).
     var isOutputOnly: Bool { Audio.streamChannels(id, scope: kAudioDevicePropertyScopeInput).isEmpty }
+
+    /// What SoundMaxxing calls it: the name given in the panel, or macOS's.
+    var displayName: String { Settings.speakerName(uid, or: name) }
+
+    /// Whether a name typed on the command line means this speaker: its UID, or part of either name.
+    func matches(_ query: String) -> Bool {
+        uid == query || name.localizedCaseInsensitiveContains(query) || displayName.localizedCaseInsensitiveContains(query)
+    }
 }
 
 /// Thin wrappers around the CoreAudio HAL property API.

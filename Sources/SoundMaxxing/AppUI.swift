@@ -354,13 +354,14 @@ final class AppModel: ObservableObject {
         let muted = Settings.muted
         let sharing = engine.bluetoothSharing()
         var rows = devices.map { device in
-            DeviceRow(id: device.uid, name: device.name, symbol: Self.symbol(for: device), ticked: ticked.contains(device.uid),
+            DeviceRow(id: device.uid, name: device.displayName, symbol: Self.symbol(for: device), ticked: ticked.contains(device.uid),
                       available: true, isPage: false, interrupted: false, paired: nil,
                       status: sharing.contains(device.uid) ? Self.bluetoothSharingText : nil, muted: muted.contains(device.uid))
         }
         let connected = Set(devices.map(\.uid))
         for paired in (Bluetooth.allowed ? Bluetooth.disconnectedSpeakers() : []) where !connected.contains(paired.outputUID) {
-            rows.append(DeviceRow(id: paired.outputUID, name: paired.name, symbol: "hifispeaker", ticked: ticked.contains(paired.outputUID),
+            rows.append(DeviceRow(id: paired.outputUID, name: Settings.speakerName(paired.outputUID, or: paired.name), symbol: "hifispeaker",
+                                  ticked: ticked.contains(paired.outputUID),
                                   available: false, isPage: false, interrupted: false, paired: paired))
         }
         state.speakers = rows
@@ -464,8 +465,11 @@ final class AppModel: ObservableObject {
         refresh()
     }
 
+    /// Renames a device in SoundMaxxing: an iPhone or iPad (its page shows the name too), or a Mac speaker
+    /// (macOS keeps its own name; an empty name goes back to it).
     func rename(_ id: String, _ name: String) {
-        engine.async { self.engine.renamePage(id, to: name) }
+        let isPage = pages.contains { $0.id == id }
+        engine.async { isPage ? self.engine.renamePage(id, to: name) : self.engine.renameSpeaker(id, to: name) }
         refresh()
     }
 
@@ -627,8 +631,7 @@ final class AppModel: ObservableObject {
         let code = StreamServer.shared.startPairing()
         let link = StreamServer.pageURL + "/#pair=" + code
         let url = URL(string: link)
-        let airDrop = NSSharingService(named: .sendViaAirDrop)
-        let canAirDrop = url.map { airDrop?.canPerform(withItems: [$0]) == true } ?? false
+        let canAirDrop = url.map(AirDropSender.canSend) ?? false
         let buttons = ["Done", "Copy Link"] + (canAirDrop ? ["AirDrop"] : [])
         ask("Scan with your device", "For a Mac, send the link instead.", buttons: buttons,
             picture: Self.qrCode(for: link), tag: code) { choice in
@@ -637,7 +640,7 @@ final class AppModel: ObservableObject {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(link, forType: .string)
             case 2:
-                if let url { airDrop?.perform(withItems: [url]) }
+                if let url { AirDropSender.shared.send(url) }
             default:
                 break
             }
@@ -939,7 +942,7 @@ struct PanelView: View {
         let busy = model.connecting == row.id
         return DeviceRowView(symbol: row.symbol, name: row.name, ticked: row.ticked, available: row.available,
                              lit: model.active && row.ticked && row.available, interrupted: row.interrupted, busy: busy,
-                             status: row.status, action: { model.toggle(row) }, rename: row.isPage ? { model.rename(row.id, $0) } : nil,
+                             status: row.status, action: { model.toggle(row) }, rename: { model.rename(row.id, $0) },
                              remove: row.isPage ? { model.removePage(row) } : nil) {
             if row.ticked && row.available {
                 VolumeSlider(value: Binding(get: { model.levels[row.id] ?? 1 }, set: { model.setLevel(row.id, $0) }), large: false,
@@ -1009,10 +1012,10 @@ private struct PulsingMic: View {
 }
 
 /// A device: a round icon, blue when it's on (paler while Multi-Speaker is off), its name, and (when on)
-/// its volume slider, as in Control Center. The icon is its switch. An iPhone's or iPad's name is renamed
-/// the way a file is in Finder: click the name (it's highlighted under the pointer), type, then Return,
-/// the check in the field or a click anywhere else keeps it; Escape leaves it as it was. Hovering shows
-/// its remove button.
+/// its volume slider, as in Control Center. The icon is its switch. Any device's name is renamed the way a
+/// file is in Finder: click the name (it's highlighted under the pointer), type, then Return, the check in
+/// the field or a click anywhere else keeps it; Escape leaves it as it was. Hovering an iPhone or iPad
+/// shows its remove button.
 private struct DeviceRowView<Extra: View>: View {
     let symbol: String
     let name: String
@@ -1108,7 +1111,7 @@ private struct DeviceRowView<Extra: View>: View {
         .onDisappear { if editing { finishEditing(keep: true) } }
     }
 
-    /// The name: for a device that can be renamed, a click starts renaming, and the pointer shows it.
+    /// The name: a click starts renaming, and the pointer shows it.
     @ViewBuilder private var nameLabel: some View {
         let text = Text(name).font(.system(size: 13)).lineLimit(1)
         if rename != nil {
@@ -1116,11 +1119,7 @@ private struct DeviceRowView<Extra: View>: View {
                 .background(RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(hoveringName ? 0.1 : 0)))
                 .padding(.horizontal, -4)
                 .contentShape(Rectangle())
-                .onHover { inside in
-                    guard inside != hoveringName else { return }
-                    hoveringName = inside
-                    if inside { NSCursor.iBeam.push() } else { NSCursor.pop() }
-                }
+                .textPointer($hoveringName)
                 .onTapGesture { startEditing() }
                 .help("Rename")
         } else {
@@ -1129,10 +1128,7 @@ private struct DeviceRowView<Extra: View>: View {
     }
 
     private func startEditing() {
-        if hoveringName {
-            NSCursor.pop()
-            hoveringName = false
-        }
+        hoveringName = false
         draft = name
         editing = true
     }
@@ -1143,6 +1139,49 @@ private struct DeviceRowView<Extra: View>: View {
         clickAway.stop()
         if keep, draft != name { rename?(draft) }
     }
+}
+
+extension View {
+    /// The text pointer over something that can be renamed, and whether the pointer is over it. SwiftUI sets
+    /// it itself on macOS 15 and later. Pushing and popping the pointer by hand left it stuck as a text
+    /// pointer when a row changed under it, so it showed over names that couldn't be renamed.
+    @ViewBuilder func textPointer(_ hovering: Binding<Bool>) -> some View {
+        if #available(macOS 15.0, *) {
+            pointerStyle(.horizontalText).onHover { hovering.wrappedValue = $0 }
+        } else {
+            onContinuousHover { phase in
+                switch phase {
+                case .active:
+                    hovering.wrappedValue = true
+                    NSCursor.iBeam.set()
+                case .ended:
+                    hovering.wrappedValue = false
+                    NSCursor.arrow.set()
+                }
+            }
+        }
+    }
+}
+
+/// Sends a link by AirDrop, from the + card: macOS's AirDrop window opens, and the device that takes it opens
+/// the link in its browser (at once on a device with the same Apple Account, after Accept on others). The
+/// service is kept until it's done: the first try let go of it when the card closed, and nothing appeared.
+final class AirDropSender: NSObject, NSSharingServiceDelegate {
+    static let shared = AirDropSender()
+    private var service: NSSharingService?
+
+    static func canSend(_ url: URL) -> Bool { NSSharingService(named: .sendViaAirDrop)?.canPerform(withItems: [url]) == true }
+
+    func send(_ url: URL) {
+        guard let service = NSSharingService(named: .sendViaAirDrop), service.canPerform(withItems: [url]) else { return }
+        self.service = service
+        service.delegate = self
+        NSApp.activate(ignoringOtherApps: true)  // a menu bar app's AirDrop window comes to the front
+        service.perform(withItems: [url])
+    }
+
+    func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) { service = nil }
+    func sharingService(_ sharingService: NSSharingService, didFailToShareItems items: [Any], error: Error) { service = nil }
 }
 
 /// While a name is being edited: a click anywhere outside its field ends the editing (the click still

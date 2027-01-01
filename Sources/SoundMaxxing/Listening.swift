@@ -148,7 +148,7 @@ extension MultiSpeaker {
         }
         var name: String {
             switch self {
-            case .speaker(_, let output): return Audio.name(of: output.device) ?? output.uid
+            case .speaker(_, let output): return MultiSpeaker.shared.speakerName(output)
             case .page(let page): return page.name
             }
         }

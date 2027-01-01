@@ -271,10 +271,12 @@ sends it the link (it opens in Safari there), and **Copy Link** copies it; eithe
 minutes. Any device with a browser can play this way; each gets a short name ("iPad 1", "Mac 1").
 
 The page has one button: play or stop. It keeps playing with the screen locked and shows Play and
-Stop on the lock screen. To rename a device, click
-its name in the panel, type, then press Return or click anywhere else; Escape leaves it as it was.
-To remove one, hover over it and click ⓧ. A device's round icon is its switch: click it to turn the
-device on or off; it's blue while it's on.
+Stop on the lock screen. To remove one, hover over it and click ⓧ.
+
+Any device can be renamed, the Mac's speakers too: click its name in the panel, type, then press Return
+or click anywhere else; Escape leaves it as it was. A speaker keeps its own name in macOS; an empty
+name brings that back. A device's round icon is its switch: click it to turn the device on or off;
+it's blue while it's on.
 
 ### Control Center switch (macOS 26)
 
@@ -540,8 +542,9 @@ On an older router, 2.4 GHz or a weak signal, expect a lower limit: the test abo
   page back by a second or more; it's paused until it's opened again.
 - Two Bluetooth speakers on one Mac share its Bluetooth, and macOS then keeps changing their delay: with
   AirPods connected, a JBL's changed 60 to 130 times a minute, and it hissed until it reconnected. The
-  panel says so; for clean sound, connect one to another device that plays SoundMaxxing. When a
-  Bluetooth speaker comes or goes, the others start their streams afresh.
+  panel says so; for clean sound, connect one to another device that plays SoundMaxxing. 15 seconds
+  after the other one stops, the one that played on starts its stream afresh, which clears it (as
+  turning it off and on does).
 - The sound sent to iPhones and iPads isn't encrypted (that would need a certificate on each device).
   Pairing keeps other devices from playing your Mac's sound, but someone recording the Wi‑Fi could
   hear what a paired device plays.
@@ -779,13 +782,90 @@ Updated with every change.
   iPhone: SoundMaxxing used 11–12% of one core, about 2 wake-ups a second, 51 MB and 1.2 Mbit/s of
   Wi‑Fi; macOS's sound service used 31%. The iPad and iPhone got their sound in 65–68 ms, with none
   late.
+- A Bluetooth speaker's hiss after AirPods left is cleared by itself. Seen in macOS's Bluetooth log:
+  while both played, their packets queued up on the Mac's one radio, and macOS slowed the sound it
+  sent the JBL to drain its queue, up to 190 times a minute. 1.0.15 restarted the JBL's stream the
+  moment the list of speakers changed, but AirPods were still streaming then (macOS took 14 more
+  seconds to let go of them), so the hiss stayed; turning the JBL off and on cleared it at once. Now
+  its stream starts afresh 15 seconds after the other Bluetooth speaker stops playing.
+- Any device can be renamed, the Mac's speakers too (a monitor, the MacBook's speakers, a Bluetooth
+  speaker), the way a file is in Finder. The name is SoundMaxxing's own: macOS keeps its name, an
+  empty name brings it back, and the command line finds a speaker by either. Before, only iPhones
+  and iPads could be, and the text pointer could stay on after leaving one of their names, so it
+  showed over speakers that couldn't be renamed. Checked in the server code (6 checks).
+- Test programs no longer write to the app's log (they left lines in it that looked like real
+  connections).
+- The tests are in the repository: `tests/run.sh` builds a harness from the app's own sources and runs
+  the pairing and protocol tests (33 checks), timing, pausing, mute and renaming (59) and the real page
+  in headless Chrome (19). Before, they lived outside it, so nobody else could run them.
+- AirDrop on the **+** card now keeps macOS's AirDrop service until it's done: the first version let
+  go of it as the card closed, so nothing appeared. The device that takes the link opens it in its
+  browser.
 
 **Next**
 
-- Check that the router honours the priority mark (a test with the iPad in a far room).
-- Play AirPods through an iPhone: its page reports their delay, so they should stay in time.
-- Try an Android phone in Chrome.
-- Retake the panel pictures: they show two speakers per slider.
+Open work, in no particular order. Each item says why it matters, what to do, where the code is and
+how to tell it's done. To take one on, open an issue or a pull request. Build with `./build.sh install`
+(see [Install](#install)); before sending changes, run `tests/run.sh`: it builds a test harness from
+the app's own sources and runs the pairing, timing and page tests (about 110 checks, a minute; it
+needs Node.js 20 or later and Google Chrome, and doesn't touch the installed app).
+
+1. **Check that routers honour the priority mark.**
+   - Why: every packet to iPhones and iPads carries DSCP AF41, so a router that honours it sends the
+     music first when the Wi‑Fi is busy (see "Priority" under [How it works](#how-it-works)). That's
+     confirmed on the Mac's own packets, not yet on any router's Wi‑Fi.
+   - How: start SoundMaxxing with `SOUNDMAXXING_TEST_API=1` (its test endpoints; see
+     `TestOptions.swift`) and play to an iPad in the room farthest from the router. Load the Wi‑Fi with
+     `curl -H 'X-SoundMaxxing: 1' 'http://127.0.0.1:8770/api/bulk?page=iPad&seconds=60&streams=4'`,
+     which makes the iPad download filler from the Mac over ordinary connections, competing with the
+     music. Note the iPad's late chunks in `soundmaxxing pages` before and after the minute. Then turn
+     the mark off with `/api/priority?dscp=0&service=0` and do the same again.
+   - Code: the marking is in `StreamServer.swift`; `/api/bulk` and `/api/priority` in `MultiSpeaker.swift`.
+   - Done when: the README names the router and gives the late chunks with and without the mark.
+2. **Play AirPods through an iPhone.**
+   - Why: two Bluetooth speakers on one Mac can hiss (see [Limits](#limits)). AirPods connected to an
+     iPhone that plays the SoundMaxxing page avoid that: Safari reports its output delay, which includes
+     Bluetooth, and the Mac sends that device's sound that much earlier (`updateAudioClock` in
+     `Resources/player.html`, `pageHiddenMs` in `MultiSpeaker.swift`).
+   - How: pair an iPhone, connect the AirPods to it and play. `curl -H 'X-SoundMaxxing: 1'
+     http://127.0.0.1:8770/api/status` shows what it reports (`reportedMs`, about 150–250 ms expected).
+     To measure, lay the AirPods next to the Mac's microphone and press Sync.
+   - Done when: a second Sync says the iPhone is in time (within 20 ms), and "iPhones and iPads" under
+     [Use](#use) says AirPods work this way.
+3. **Try an Android phone in Chrome.**
+   - Why: the page is plain HTML with Web Audio, so it should work, but nobody has tried it. Chrome
+     stamps its output time as when the sound is heard, unlike Safari, and `updateAudioClock` in
+     `Resources/player.html` handles both; `deviceKind` names it "Android".
+   - How: join the same Wi‑Fi, scan the code (or open the link from **Copy Link**), tap play and leave it
+     for 5 minutes. Then press Sync twice.
+   - Done when: `soundmaxxing pages` shows no late chunks, the second Sync says it's in time, and the
+     README says Android works, or what doesn't.
+4. **Check the volume keys with AirPods as the Mac's output.**
+   - Why: AirPods report 0 dB at every volume, so before 1.0.15 the volume keys didn't turn the other
+     speakers down. `Audio.currentDecibels` now ignores a reading that stays at 0 dB below 90%, and
+     `MultiSpeaker.master` then uses the volume's position. Nobody has tried it with AirPods yet.
+   - How: tick a monitor and a Bluetooth speaker, connect AirPods (macOS makes them the output), press
+     the volume keys and watch `soundmaxxing status`.
+   - Done when: the volume keys' dB there changes with the keys, and the other speakers follow.
+5. **See macOS's Bluetooth slowdowns directly.**
+   - Why: with two Bluetooth speakers playing, macOS keeps slowing the sound it sends one of them (its
+     Bluetooth log says "Audio Timesync … Slowdown"), and that one can hiss until its stream starts
+     afresh. SoundMaxxing restarts it 15 seconds after the other speaker stops, judging from which
+     speakers are running (`bluetoothSharedAtMs` in `MultiSpeaker.maintain`). If the slowdowns show in
+     the speaker's own clock, it could restart exactly when they end and warn only while they happen.
+   - How: while AirPods and another Bluetooth speaker both play, record that speaker's output timestamps
+     (`mSampleTime`, `mHostTime`, `mRateScalar`) for a minute from a silent IO proc, and compare them with
+     `/usr/bin/log show --last 2m --predicate 'process == "bluetoothd" AND eventMessage CONTAINS "Slowdown"'`.
+   - Done when: either `maintain` uses that signal, or the README says the clock doesn't show it.
+6. **Retake the panel pictures.**
+   - Why: `docs/images/panel-dark.png`, `hero.png` and `microphone-dark.png` show a speaker at each end
+     of every slider; the panel now has one, in front of the slider, that mutes.
+   - How: `SOUNDMAXXING_DEMO=panel-dark build/SoundMaxxing.app/Contents/MacOS/SoundMaxxing` shows the
+     panel with example devices and prints its window number (see `TestOptions.swift`); capture it with
+     `screencapture -o -l <number> docs/images/panel-dark.png`. Do the same with `microphone-dark`.
+     `hero.png` puts the panel next to the phone page; the script that made it isn't in the repository,
+     so add yours to `docs/` when you remake it.
+   - Done when: the pictures match the panel, and `hero.png` can be remade from the repository.
 
 ## License
 

@@ -30,23 +30,23 @@ enum CLI {
             let ticked = Set(Settings.selected), levels = Settings.levels
             for device in Audio.outputDevices() {
                 let level = levels[device.uid].map { String(format: "  volume %.0f%%", $0 * 100) } ?? ""
-                print("[\(ticked.contains(device.uid) ? "x" : " ")] \(device.name)\(level)")
+                print("[\(ticked.contains(device.uid) ? "x" : " ")] \(device.displayName)\(level)")
             }
             for speaker in Bluetooth.disconnectedSpeakers() {
-                print("[\(ticked.contains(speaker.outputUID) ? "x" : " ")] \(speaker.name)  (Bluetooth, not connected)")
+                print("[\(ticked.contains(speaker.outputUID) ? "x" : " ")] \(Settings.speakerName(speaker.outputUID, or: speaker.name))  (Bluetooth, not connected)")
             }
         case "select":
             let devices = Audio.outputDevices()
             var uids: [String] = []
             for query in rest {
-                guard let match = devices.first(where: { $0.uid == query || $0.name.localizedCaseInsensitiveContains(query) }) else {
+                guard let match = devices.first(where: { $0.matches(query) }) else {
                     return fail("No connected speaker matches \"\(query)\". Run `list` to see them.")
                 }
                 uids.append(match.uid)
             }
             Settings.selected = uids
             _ = callApp("/api/reload")
-            print("Ticked: " + uids.compactMap { uid in devices.first { $0.uid == uid }?.name }.joined(separator: ", "))
+            print("Ticked: " + uids.compactMap { uid in devices.first { $0.uid == uid }?.displayName }.joined(separator: ", "))
         case "on", "off":
             guard let reply = callApp("/api/\(arguments[0])") else { return fail("Open the SoundMaxxing app first.") }
             if let error = reply["error"] as? String, !error.isEmpty { return fail(error) }
