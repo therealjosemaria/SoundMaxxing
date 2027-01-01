@@ -801,6 +801,13 @@ Updated with every change.
 - AirDrop on the **+** card now keeps macOS's AirDrop service until it's done: the first version let
   go of it as the card closed, so nothing appeared. The device that takes the link opens it in its
   browser.
+- AirDrop on the **+** card opens its window. It still didn't, for two reasons found on this Mac, where
+  both displays showed an app in full screen: over a full-screen app, an app's ordinary windows go to
+  the desktop behind it, and AirDrop's window expects SoundMaxxing to be in front, which a click in the
+  menu bar panel doesn't make it. Now AirDrop opens next to an invisible panel that, like the menu bar
+  panel, shows over anything, with its own windows raised to match, after SoundMaxxing asks macOS to
+  bring it forward (as clicking its Dock icon does). Checked on both displays over full-screen apps:
+  the window lists the iPad. If it ever doesn't show, the link is copied and the panel says so.
 
 **Next**
 

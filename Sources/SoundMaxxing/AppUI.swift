@@ -44,7 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Clicking the Dock icon (or opening the app again) opens the panel in the menu bar.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        AppModel.shared.showPanel()
+        if !AirDropSender.comingForward { AppModel.shared.showPanel() }
         return false
     }
 
@@ -640,7 +640,12 @@ final class AppModel: ObservableObject {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(link, forType: .string)
             case 2:
-                if let url { AirDropSender.shared.send(url) }
+                guard let url else { break }
+                AirDropSender.shared.send(url) {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(link, forType: .string)
+                    self.notify("AirDrop didn't open", "The link is copied instead: send it to the device another way.")
+                }
             default:
                 break
             }
@@ -1164,24 +1169,98 @@ extension View {
 }
 
 /// Sends a link by AirDrop, from the + card: macOS's AirDrop window opens, and the device that takes it opens
-/// the link in its browser (at once on a device with the same Apple Account, after Accept on others). The
-/// service is kept until it's done: the first try let go of it when the card closed, and nothing appeared.
+/// the link in its browser (at once on a device with the same Apple Account, after Accept on others).
+///
+/// What kept AirDrop's window from appearing at first:
+/// - Over a full-screen app (the panel can open there, and it did on both of this Mac's displays), an app's
+///   ordinary windows go to the desktop behind it. AirDrop's window opens next to one of the app's and
+///   joins it; so it gets an invisible panel like the menu bar panel, which shows over anything, and its
+///   own windows are raised to the same level.
+/// - It expects SoundMaxxing to be the app in front, and a click in the menu bar panel doesn't make it that
+///   (macOS 14 and later don't let an app come forward by itself). So SoundMaxxing first asks macOS to open
+///   it, as clicking its Dock icon does, which brings it forward.
+/// If it still doesn't show, the link is copied instead and the panel says so.
 final class AirDropSender: NSObject, NSSharingServiceDelegate {
     static let shared = AirDropSender()
+    /// Coming forward for AirDrop: opening the app again mustn't open the panel too.
+    private(set) static var comingForward = false
     private var service: NSSharingService?
+    private var anchor: NSPanel?
 
     static func canSend(_ url: URL) -> Bool { NSSharingService(named: .sendViaAirDrop)?.canPerform(withItems: [url]) == true }
 
-    func send(_ url: URL) {
-        guard let service = NSSharingService(named: .sendViaAirDrop), service.canPerform(withItems: [url]) else { return }
-        self.service = service
-        service.delegate = self
-        NSApp.activate(ignoringOtherApps: true)  // a menu bar app's AirDrop window comes to the front
-        service.perform(withItems: [url])
+    /// Opens AirDrop with `url`, in the middle of the display the button was clicked on; `otherwise` runs if
+    /// it couldn't.
+    func send(_ url: URL, otherwise: @escaping () -> Void) {
+        guard Self.canSend(url) else { return otherwise() }
+        finish()
+        let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
+        Self.comingForward = true
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { _, _ in }
+        waitUntilInFront(deadline: Date().addingTimeInterval(3)) { [weak self] _ in
+            Self.comingForward = false
+            self?.present(url, on: screen, otherwise: otherwise)
+        }
     }
 
-    func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) { service = nil }
-    func sharingService(_ sharingService: NSSharingService, didFailToShareItems items: [Any], error: Error) { service = nil }
+    private func waitUntilInFront(deadline: Date, _ done: @escaping (Bool) -> Void) {
+        if NSApp.isActive { return done(true) }
+        guard Date() < deadline else { return done(false) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.waitUntilInFront(deadline: deadline, done) }
+    }
+
+    private func present(_ url: URL, on screen: NSScreen?, otherwise: @escaping () -> Void) {
+        guard let service = NSSharingService(named: .sendViaAirDrop), let screen else { return otherwise() }
+        let middle = NSPoint(x: screen.frame.midX, y: screen.frame.midY)
+        let anchor = NSPanel(contentRect: NSRect(x: middle.x - 1, y: middle.y - 1, width: 2, height: 2),
+                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        anchor.isOpaque = false
+        anchor.backgroundColor = .clear
+        anchor.ignoresMouseEvents = true
+        anchor.isReleasedWhenClosed = false
+        anchor.hidesOnDeactivate = false
+        anchor.level = .popUpMenu
+        anchor.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        anchor.orderFrontRegardless()
+        self.anchor = anchor
+        self.service = service
+        service.delegate = self
+        let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+        service.perform(withItems: [url])
+        // AirDrop's windows, as they appear (within half a second here): over anything, like the anchor.
+        func airDropWindows() -> [NSWindow] { NSApp.windows.filter { !before.contains(ObjectIdentifier($0)) && $0 !== anchor } }
+        for wait in [0.02, 0.1, 0.3, 0.6, 1.0, 1.5] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+                guard self?.anchor === anchor else { return }
+                for window in airDropWindows() where window.level != .popUpMenu {
+                    window.collectionBehavior.formUnion([.canJoinAllSpaces, .fullScreenAuxiliary])
+                    window.level = .popUpMenu
+                }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self, self.anchor === anchor else { return }
+            guard !airDropWindows().contains(where: { $0.isVisible && $0.occlusionState.contains(.visible) }) else { return }
+            airDropWindows().forEach { $0.orderOut(nil) }
+            self.finish()
+            otherwise()
+        }
+        // If macOS never says it's done, let go anyway.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 600) { [weak self] in if self?.anchor === anchor { self?.finish() } }
+    }
+
+    func sharingService(_ sharingService: NSSharingService, sourceWindowForShareItems items: [Any],
+                        sharingContentScope: UnsafeMutablePointer<NSSharingService.SharingContentScope>) -> NSWindow? { anchor }
+    func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) { finish() }
+    func sharingService(_ sharingService: NSSharingService, didFailToShareItems items: [Any], error: Error) { finish() }
+
+    private func finish() {
+        anchor?.close()
+        anchor = nil
+        service = nil
+    }
 }
 
 /// While a name is being edited: a click anywhere outside its field ends the editing (the click still
