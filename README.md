@@ -184,6 +184,12 @@ puts it in Applications and in the Dock, opens it, and offers lip sync for video
 once). Nothing to build, no developer tools, no account. Run it again any time to update. Needs
 macOS 14.2 or later.
 
+**Lip sync for video** is the one question it asks. With it on, video players wait for your speakers,
+so lips and words stay together even with a Bluetooth speaker in the mix
+([how it works](#-lip-sync-for-video)). It adds a small audio driver, so your Mac asks for its
+password once. Saying no is fine: it's in the panel any time, under **Options (⋯) > Lip Sync for
+Video**.
+
 **Or by hand**, from a copy of this repository:
 
 ```sh
@@ -875,6 +881,8 @@ Updated with every change.
   minute instead of every 2 seconds.
 - Install is one step: paste the line in Terminal. A picture of Terminal shows it pasted and what it
   prints (`docs/images/make-pictures.mjs install-terminal` draws it from the README's own line).
+- The Install section says what lip sync for video is for, and that saying no at install is fine:
+  it's in Options any time.
 
 **Next**
 
