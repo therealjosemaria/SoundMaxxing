@@ -808,6 +808,10 @@ Updated with every change.
   panel, shows over anything, with its own windows raised to match, after SoundMaxxing asks macOS to
   bring it forward (as clicking its Dock icon does). Checked on both displays over full-screen apps:
   the window lists the iPad. If it ever doesn't show, the link is copied and the panel says so.
+- The **+** card: **Done**, **AirDrop**, then **Copy Link**, and no line under the title. After AirDrop it
+  stays, as the panel's other questions do, until the device has paired, when it closes by itself; if
+  AirDrop's window closed the panel, the panel opens again when AirDrop is done. AirDrop tried on an
+  iPhone and an iPad: each opened the link and paired.
 
 **Next**
 

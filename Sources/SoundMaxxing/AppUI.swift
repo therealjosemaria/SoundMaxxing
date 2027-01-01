@@ -272,21 +272,22 @@ final class AppModel: ObservableObject {
         timer?.tolerance = 0.2
     }
 
-    /// The panel closed: nothing is read on a timer any more, and an open question goes unanswered.
+    /// The panel closed: nothing is read on a timer any more, and an open question goes unanswered (unless
+    /// it stays: the + card while AirDrop has its window open).
     func panelClosed() {
         panelOpen = false
         timer?.invalidate()
         timer = nil
-        answer(-1)
+        if question?.stays != true { answer(-1) }
     }
 
     /// Asks something inside the panel; the panel stays open around it. `handler` gets the button's
     /// index, or -1 if the panel closed first.
     func ask(_ title: String, _ message: String = "", buttons: [String], icon: NSImage? = nil, picture: NSImage? = nil,
-             tag: String? = nil, handler: @escaping (Int) -> Void) {
+             tag: String? = nil, stays: Bool = false, handler: @escaping (Int) -> Void) {
         answer(-1)
         question = PanelQuestion(title: title, message: message, icon: icon ?? NSApp.applicationIconImage, picture: picture,
-                                 buttons: buttons, tag: tag, handler: handler)
+                                 buttons: buttons, tag: tag, stays: stays, handler: handler)
     }
 
     func answer(_ choice: Int) {
@@ -629,27 +630,37 @@ final class AppModel: ObservableObject {
     /// opens in the other device's browser) or be copied; either keeps it working for 10 minutes.
     func addPage() {
         let code = StreamServer.shared.startPairing()
-        let link = StreamServer.pageURL + "/#pair=" + code
+        pairingCard(code: code, link: StreamServer.pageURL + "/#pair=" + code, sent: false)
+    }
+
+    /// The + card. After AirDrop it stays, as a question in the panel does (even if AirDrop's window closed the
+    /// panel, which then opens again when AirDrop is done), and closes by itself once the device has paired.
+    /// A link that has left the Mac works for 10 minutes.
+    private func pairingCard(code: String, link: String, sent: Bool) {
         let url = URL(string: link)
         let canAirDrop = url.map(AirDropSender.canSend) ?? false
-        let buttons = ["Done", "Copy Link"] + (canAirDrop ? ["AirDrop"] : [])
-        ask("Scan with your device", "For a Mac, send the link instead.", buttons: buttons,
-            picture: Self.qrCode(for: link), tag: code) { choice in
-            switch choice {
-            case 1:
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(link, forType: .string)
-            case 2:
-                guard let url else { break }
-                AirDropSender.shared.send(url) {
+        let buttons = ["Done"] + (canAirDrop ? ["AirDrop"] : []) + ["Copy Link"]
+        ask("Scan with your device", buttons: buttons, picture: Self.qrCode(for: link), tag: code, stays: sent) { choice in
+            switch buttons.indices.contains(choice) ? buttons[choice] : "" {
+            case "AirDrop":
+                guard let url else { return }
+                StreamServer.shared.endPairing(code, keepForSeconds: 600)
+                self.pairingCard(code: code, link: link, sent: true)
+                AirDropSender.shared.send(url, finished: { [weak self] in
+                    if self?.panelOpen == false && self?.question?.tag == code { self?.showPanel() }
+                }, otherwise: { [weak self] in
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(link, forType: .string)
-                    self.notify("AirDrop didn't open", "The link is copied instead: send it to the device another way.")
-                }
+                    self?.notify("AirDrop didn't open", "The link is copied instead: send it to the device another way.")
+                })
+            case "Copy Link":
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(link, forType: .string)
+                StreamServer.shared.endPairing(code, keepForSeconds: 600)
             default:
-                break
+                // Done, or the panel closed: the code stops working, unless its link was sent.
+                StreamServer.shared.endPairing(code, keepForSeconds: sent ? 600 : 0)
             }
-            StreamServer.shared.endPairing(code, keepForSeconds: choice == 1 || choice == 2 ? 600 : 0)
         }
     }
 
@@ -1189,11 +1200,15 @@ final class AirDropSender: NSObject, NSSharingServiceDelegate {
 
     static func canSend(_ url: URL) -> Bool { NSSharingService(named: .sendViaAirDrop)?.canPerform(withItems: [url]) == true }
 
-    /// Opens AirDrop with `url`, in the middle of the display the button was clicked on; `otherwise` runs if
-    /// it couldn't.
-    func send(_ url: URL, otherwise: @escaping () -> Void) {
+    /// Runs when AirDrop is done, sent or not.
+    private var finished: (() -> Void)?
+
+    /// Opens AirDrop with `url`, in the middle of the display the button was clicked on; `finished` runs once
+    /// AirDrop is done, `otherwise` if it couldn't open.
+    func send(_ url: URL, finished: @escaping () -> Void, otherwise: @escaping () -> Void) {
         guard Self.canSend(url) else { return otherwise() }
         finish()
+        self.finished = finished
         let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
         Self.comingForward = true
         let configuration = NSWorkspace.OpenConfiguration()
@@ -1253,13 +1268,20 @@ final class AirDropSender: NSObject, NSSharingServiceDelegate {
 
     func sharingService(_ sharingService: NSSharingService, sourceWindowForShareItems items: [Any],
                         sharingContentScope: UnsafeMutablePointer<NSSharingService.SharingContentScope>) -> NSWindow? { anchor }
-    func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) { finish() }
-    func sharingService(_ sharingService: NSSharingService, didFailToShareItems items: [Any], error: Error) { finish() }
+    func sharingService(_ sharingService: NSSharingService, didShareItems items: [Any]) { done() }
+    func sharingService(_ sharingService: NSSharingService, didFailToShareItems items: [Any], error: Error) { done() }
+
+    private func done() {
+        let finished = self.finished
+        finish()
+        finished?()
+    }
 
     private func finish() {
         anchor?.close()
         anchor = nil
         service = nil
+        finished = nil
     }
 }
 
@@ -1442,6 +1464,8 @@ struct PanelQuestion {
     let buttons: [String]
     /// What it's about (the + question's pairing code), to close it from elsewhere.
     let tag: String?
+    /// Stays when the panel closes (the + card once its link has been sent: it closes when the device pairs).
+    var stays = false
     let handler: (Int) -> Void
 }
 
