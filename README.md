@@ -184,11 +184,10 @@ puts it in Applications and in the Dock, opens it, and offers lip sync for video
 once). Nothing to build, no developer tools, no account. Run it again any time to update. Needs
 macOS 14.2 or later.
 
-**Lip sync for video** is the one question it asks. With it on, video players wait for your speakers,
-so lips and words stay together even with a Bluetooth speaker in the mix
-([how it works](#-lip-sync-for-video)). It adds a small audio driver, so your Mac asks for its
-password once. Saying no is fine: it's in the panel any time, under **Options (⋯) > Lip Sync for
-Video**.
+**Lip sync for video** is for watching videos and movies: the picture waits for your speakers, so lips
+and words match, even with a Bluetooth speaker's delay ([how it works](#-lip-sync-for-video)). It's
+the one question the installer asks. It adds a small audio driver, so your Mac asks for its password
+once. Saying no is fine: it's in the panel any time, under **Options (⋯) > Lip Sync for Video**.
 
 **Or by hand**, from a copy of this repository:
 
