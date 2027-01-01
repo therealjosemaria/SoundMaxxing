@@ -1,13 +1,40 @@
+# A system service, as a user of its own that exists only while it runs (DynamicUser): the other
+# programs on the machine can't read its GitHub token or its reports, and it can't touch theirs.
+# Install: the code in /opt/soundmaxxing-collector/collector.py (owned by root), the token in
+# /etc/soundmaxxing-collector/github-token (root, mode 600), this file in /etc/systemd/system, then
+# systemctl enable --now soundmaxxing-collector.
 [Unit]
 Description=SoundMaxxing crash report collector (behind Tailscale Funnel)
 After=network-online.target
+Wants=network-online.target
 
 [Service]
-ExecStart=/usr/bin/python3 %h/soundmaxxing-collector/collector.py
+ExecStart=/usr/bin/python3 /opt/soundmaxxing-collector/collector.py
+DynamicUser=yes
+StateDirectory=soundmaxxing-collector
+LoadCredential=github-token:/etc/soundmaxxing-collector/github-token
 Restart=always
 RestartSec=5
-NoNewPrivileges=yes
 UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+MemoryMax=256M
 
 [Install]
-WantedBy=default.target
+WantedBy=multi-user.target
