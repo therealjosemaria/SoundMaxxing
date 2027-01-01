@@ -22,6 +22,28 @@ enum AudioCapturePermission {
         }
     }
 
+    /// Screen & System Audio Recording, in System Settings.
+    static let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture")!
+
+    /// After "Don't Allow": clears SoundMaxxing's own answer with macOS's `tccutil` (no password needed), so
+    /// macOS asks again the next time. Only when the person switches Multi-Speaker on themselves, so it never
+    /// nags. Whether it's no longer declined.
+    static func askAgain() -> Bool {
+        guard status == .denied, let id = Bundle.main.bundleIdentifier else { return status != .denied }
+        let reset = Process()
+        reset.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+        reset.arguments = ["reset", "AudioCapture", id]
+        reset.standardOutput = FileHandle.nullDevice
+        reset.standardError = FileHandle.nullDevice
+        do {
+            try reset.run()
+            reset.waitUntilExit()
+        } catch {
+            return false
+        }
+        return status != .denied
+    }
+
     /// Whether macOS is asking right now.
     private(set) static var isAsking = false
     private static var waiting: [(Bool) -> Void] = []

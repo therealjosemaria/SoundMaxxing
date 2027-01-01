@@ -113,7 +113,10 @@ final class AppModel: ObservableObject {
     /// How the last Sync or Surround went, shown on its button for a moment.
     @Published private(set) var outcome: (action: Action, result: Outcome)?
     /// A message shown at the top of the panel (never a blocking pop-up). Only for problems.
-    @Published private(set) var banner: (title: String, message: String)?
+    @Published private(set) var banner: (title: String, message: String, action: (title: String, url: URL)?)?
+    /// Multi-Speaker couldn't turn on because System Audio Recording was declined: it turns on once that's
+    /// allowed in System Settings.
+    private var turnOnWhenAllowed = false
     private var bannerTimer: Timer?
     private var outcomeTimer: Timer?
 
@@ -284,6 +287,11 @@ final class AppModel: ObservableObject {
     /// The panel opened: it shows everything, and stays current every 2 seconds while it's open.
     func panelOpened() {
         panelOpen = true
+        if turnOnWhenAllowed, !active, AudioCapturePermission.status == .allowed {
+            turnOnWhenAllowed = false
+            dismissBanner()
+            setActive(true)
+        }
         askAboutCrash()
         refresh()
         timer?.invalidate()
@@ -447,9 +455,15 @@ final class AppModel: ObservableObject {
         active = on  // the switch moves at once; the rest follows when it's done
         engine.async {
             var error: String?
-            if on { error = self.engine.activate() } else { self.engine.deactivate() }
+            if on { error = self.engine.activate(askAgain: true) } else { self.engine.deactivate() }
             DispatchQueue.main.async {
-                if let error { self.notify("Can't turn on Multi-Speaker", error) }
+                if let error {
+                    // Declined again: a button to the right place in System Settings, and Multi-Speaker turns
+                    // on by itself once it's allowed there (see `panelOpened`).
+                    let declined = error == EngineError.capture.localizedDescription
+                    self.turnOnWhenAllowed = declined
+                    self.notify("Can't turn on Multi-Speaker", error, action: declined ? ("Open Settings", AudioCapturePermission.settings) : nil)
+                }
                 self.refresh()
             }
         }
@@ -793,7 +807,17 @@ final class AppModel: ObservableObject {
     }
 
     func showProblem() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy") { NSWorkspace.shared.open(url) }
+        let audio = problem?.contains("System Audio Recording") == true
+        if let url = audio ? AudioCapturePermission.settings : URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    /// The banner's button: opens where it points, and the banner goes.
+    func bannerAction() {
+        guard let action = banner?.action else { return }
+        NSWorkspace.shared.open(action.url)
+        dismissBanner()
     }
 
     func quit() { NSApp.terminate(nil) }
@@ -843,8 +867,8 @@ final class AppModel: ObservableObject {
     // MARK: Helpers
 
     /// Shows a problem at the top of the panel for a while. Never blocks.
-    func notify(_ title: String, _ message: String) {
-        banner = (title, message)
+    func notify(_ title: String, _ message: String, action: (title: String, url: URL)? = nil) {
+        banner = (title, message, action)
         bannerTimer?.invalidate()
         bannerTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: false) { [weak self] _ in self?.banner = nil }
     }
@@ -926,6 +950,11 @@ struct PanelView: View {
                         Text(banner.title).font(.system(size: 11, weight: .semibold))
                         Text(banner.message).font(.system(size: 11)).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
+                        if let action = banner.action {
+                            Button(action.title, action: model.bannerAction)
+                                .controlSize(.small)
+                                .padding(.top, 3)
+                        }
                     }
                     Spacer(minLength: 4)
                     Button(action: model.dismissBanner) { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }

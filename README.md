@@ -13,7 +13,7 @@
 <p align="center">
   <a href="#features">Features</a> ·
   <a href="#how-it-compares">How it compares</a> ·
-  <a href="#install">Install in two steps</a> ·
+  <a href="#install">Install in one step</a> ·
   <a href="#use">Use</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#load-test">Load test</a> ·
@@ -166,15 +166,18 @@ handles AirPlay and Cast.
 
 ## Install
 
-**Two steps, free:**
+**One step, free.** Paste this in Terminal and press Return:
 
-1. Copy this line (the button at its right copies it):
+```sh
+curl -fsSL https://raw.githubusercontent.com/therealjosemaria/SoundMaxxing/main/install.sh | bash
+```
 
-   ```sh
-   curl -fsSL https://raw.githubusercontent.com/therealjosemaria/SoundMaxxing/main/install.sh | bash
-   ```
+<p align="center">
+  <img src="docs/images/install-terminal.png" width="760" alt="Terminal with the line pasted: it downloads SoundMaxxing, offers lip sync for video, and says SoundMaxxing is ready, in your menu bar">
+</p>
 
-2. Paste it in Terminal (⌘Space, type Terminal, Return) and press Return.
+The button at the right of the line copies it. Terminal opens with ⌘Space, then typing Terminal and
+pressing Return.
 
 It downloads SoundMaxxing (a Universal app: native on Apple silicon, and it runs on Intel Macs too),
 puts it in Applications and in the Dock, opens it, and offers lip sync for video (your Mac password,
@@ -243,11 +246,14 @@ macOS asks for permissions the first time:
 
 | Permission | Why |
 | --- | --- |
-| System Audio Recording | Play the Mac's sound on every speaker, in sync (nothing is saved) |
+| System Audio Recording | Capture the sound your apps play and play it through your speakers and devices (not the microphone; nothing is saved) |
 | Bluetooth | List and connect your paired speakers |
 | Microphone | Only for Sync and Surround, and only when you allow it |
 
-After an update from the download, macOS asks for them again.
+After an update from the download, macOS asks for them again. If you chose **Don't Allow** for System
+Audio Recording, switch Multi-Speaker on again and macOS asks again. If it doesn't, the panel's
+**Open Settings** button goes straight to Screen & System Audio Recording, and Multi-Speaker turns on
+by itself once it's allowed there.
 
 **The microphone.** Sync and Surround ask first: *Allow Once*, *Always Allow* or *Don't Allow*
 (Options > Ask Before Using the Microphone turns the question back on). While it listens, about a
@@ -857,6 +863,18 @@ Updated with every change.
   else on its machine can read its key or its reports (`collector/README.md`).
 - Each release carries `SoundMaxxing.dSYM.zip`, the build's line numbers, so a crash can be traced to
   its line of code. They stay out of the app, and neither holds the folders it was built in.
+- The System Audio Recording question says why, in plain words: "This permission lets SoundMaxxing
+  capture audio from your apps and play it through your speakers and devices. It does not access your
+  microphone."
+- After **Don't Allow** to System Audio Recording, switching Multi-Speaker on asks again: SoundMaxxing
+  clears only its own answer, with macOS's `tccutil` (no password), and macOS shows its question. It
+  asks only when you switch it on yourself (the panel, the command line or the Control Center switch),
+  never by itself. Tried on this Mac: Don't Allow, then switched on again, and macOS asked. If macOS
+  ever won't, the message has an **Open Settings** button to Screen & System Audio Recording, and
+  Multi-Speaker turns on by itself once it's allowed there. While it waits, the log notes that once a
+  minute instead of every 2 seconds.
+- Install is one step: paste the line in Terminal. A picture of Terminal shows it pasted and what it
+  prints (`docs/images/make-pictures.mjs install-terminal` draws it from the README's own line).
 
 **Next**
 

@@ -5,10 +5,11 @@
 //   the state each picture shows;
 // - hero.png, the panel next to an iPhone playing along;
 // - the icon in lipsync-on.png and lipsync-off.png. Those came from a demo page that's no longer in the
-//   repository, so only their icon is drawn again, from icon.png.
+//   repository, so only their icon is drawn again, from icon.png;
+// - install-terminal.png, Terminal with the install line pasted and what install.sh prints.
 // Run after ./build.sh, on a Mac with a display (the panel opens at the top right of the Mac's own
 // display for a few seconds per picture). Needs Google Chrome, and Screen Recording for the terminal.
-//   node --experimental-websocket docs/images/make-pictures.mjs
+//   node --experimental-websocket docs/images/make-pictures.mjs [picture ...]   (all, or only those named)
 import { spawn, execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -87,20 +88,24 @@ const iPhone = { url: pageURL, width: 393, height: 852 };
 const showing = (name, look, icon, label, hint) =>
   `showState = () => {}; $("name").textContent = ${JSON.stringify(name)}; setHint(${hint ?? 'null'}); setButton("${look}", "${icon}", "${label}", null);`;
 
-await panel('panel-dark', 'panel-dark.png');
-await panel('microphone-dark', 'microphone-dark.png');
-await panel('add-dark', 'add-dark.png');
-await panel('trouble-dark', 'trouble-dark.png');
-await panel('options-dark', 'options-dark.png', 'other');
+// All the pictures, or only those named on the command line.
+const only = new Set(process.argv.slice(2).map(name => name.replace(/\.png$/, '')));
+const wanted = file => !only.size || only.has(file.replace(/\.png$/, ''));
+
+for (const [scene, file, which] of [['panel-dark', 'panel-dark.png'], ['microphone-dark', 'microphone-dark.png'],
+  ['add-dark', 'add-dark.png'], ['trouble-dark', 'trouble-dark.png'], ['options-dark', 'options-dark.png', 'other']]) {
+  if (wanted(file)) await panel(scene, file, which);
+}
 
 await openChrome();
 try {
-  await shoot({ ...iPhone, script: showing('iPhone 1', 'start', 'play', 'Play') }, 'phone-play-light.png');
-  await shoot({ ...iPhone, script: showing('iPhone 1', 'no', 'no', 'Paused', 'HINTS.wifi') }, 'phone-paused-light.png');
-  const playing = join(tmpdir(), 'soundmaxxing-phone-playing.png');
-  await shoot({ ...iPhone, scheme: 'dark', script: showing('iPhone 1', 'stop', 'stop', 'Stop') }, playing);
+  if (wanted('phone-play-light.png')) await shoot({ ...iPhone, script: showing('iPhone 1', 'start', 'play', 'Play') }, 'phone-play-light.png');
+  if (wanted('phone-paused-light.png')) await shoot({ ...iPhone, script: showing('iPhone 1', 'no', 'no', 'Paused', 'HINTS.wifi') }, 'phone-paused-light.png');
 
   // The hero: the panel and an iPhone playing along, on a dark background with rings of sound.
+  if (wanted('hero.png')) {
+  const playing = join(tmpdir(), 'soundmaxxing-phone-playing.png');
+  await shoot({ ...iPhone, scheme: 'dark', script: showing('iPhone 1', 'stop', 'stop', 'Stop') }, playing);
   const rings = Array.from({ length: 9 }, (_, i) => `<circle cx="900" cy="495" r="${150 + i * 170}"/>`).join('');
   await shoot({ width: 1800, height: 990, scale: 1, transparent: true, html: `<!doctype html><html><body style="margin:0">
 <div style="position:relative;width:1800px;height:990px;border-radius:44px;overflow:hidden;
@@ -113,10 +118,30 @@ try {
     <div style="position:absolute;left:142px;top:26px;width:120px;height:34px;border-radius:17px;background:#000"></div>
   </div>
 </div></body></html>` }, 'hero.png');
+  }
+
+  // Installing: Terminal with the README's install line pasted, and what install.sh prints.
+  if (wanted('install-terminal.png')) {
+    const line = readFileSync(join(root, 'README.md'), 'utf8').match(/curl -fsSL \S+install\.sh \| bash/)[0];
+    await shoot({ width: 892, height: 176, transparent: true, html: `<!doctype html><html><head><meta charset="utf-8"><style>
+body { margin: 0; }
+.window { margin: 16px; width: 860px; border-radius: 12px; overflow: hidden; background: #1c1c1e; color: #f2f2f7;
+  box-shadow: 0 12px 36px rgba(0,0,0,.35), 0 0 0 1px rgba(255,255,255,.08); font: 12.5px/1.6 "SF Mono", Menlo, monospace; }
+.bar { height: 32px; background: #2c2c2e; display: flex; align-items: center; padding: 0 12px; position: relative; }
+.dot { width: 12px; height: 12px; border-radius: 50%; margin-right: 8px; }
+.title { position: absolute; left: 0; right: 0; text-align: center; font: 600 13px -apple-system, system-ui; color: #98989d; }
+.text { padding: 14px 18px 18px; white-space: pre-wrap; }
+</style></head><body><div class="window"><div class="bar"><span class="dot" style="background:#ff5f57"></span><span class="dot"
+style="background:#febc2e"></span><span class="dot" style="background:#28c840"></span><div class="title">Terminal</div></div>
+<div class="text"><span style="color:#8e8e93">~ %</span> ${line}
+Downloading SoundMaxxing…
+Add lip sync for video? It asks for your Mac password once. [Y/n] y
+<b>✓ SoundMaxxing is ready, in your menu bar.</b></div></div></body></html>` }, 'install-terminal.png');
+  }
 
   // The lip-sync pictures' icon, where their page showed it (66 pixels square, 24 from the left and 26.5
   // from the top, on black).
-  for (const file of ['lipsync-on.png', 'lipsync-off.png']) {
+  for (const file of ['lipsync-on.png', 'lipsync-off.png'].filter(wanted)) {
     const picture = join(here, file);
     const [width, height] = ['pixelWidth', 'pixelHeight'].map(key =>
       +execFileSync('sips', ['-g', key, picture]).toString().match(new RegExp(`${key}: (\\d+)`))[1]);

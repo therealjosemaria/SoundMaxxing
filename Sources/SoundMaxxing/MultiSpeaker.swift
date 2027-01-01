@@ -269,9 +269,14 @@ final class MultiSpeaker {
         pushPageSettings()
     }
 
-    /// Returns an error message, or nil on success.
-    func activate() -> String? {
+    /// Returns an error message, or nil on success. `askAgain`: the person switched it on themselves, so after
+    /// "Don't Allow" to System Audio Recording macOS asks again (see `AudioCapturePermission.askAgain`).
+    func activate(askAgain: Bool = false) -> String? {
         guard !connectedSpeakers().isEmpty || !Settings.tickedPages.isEmpty else { return "Tick at least one speaker first." }
+        if askAgain, AudioCapturePermission.status == .denied {
+            Log.note(AudioCapturePermission.askAgain() ? "System Audio Recording was declined before: asking again"
+                     : "System Audio Recording was declined before, and macOS wouldn't ask again")
+        }
         Settings.wantsActive = true
         lipSyncClockFailed = false
         resting = false
@@ -1213,6 +1218,7 @@ final class MultiSpeaker {
     /// What the log last said about the shared delay and about paused devices, so it only notes changes.
     private var loggedDelayMs = 0.0
     private var loggedPauses: [String: String] = [:]
+    private var lastRestartNote = (text: "", atMs: 0.0)
 
     func maintain() {
         guard Settings.wantsActive, !resting, !isListening else { return }
@@ -1220,8 +1226,13 @@ final class MultiSpeaker {
         let lipSyncArrived = Settings.lipSyncEnabled && LipSyncOutput.isInstalled
             && (!lipSync.wanted || (!lipSyncClockFailed && LipSyncOutput.device != nil && engine.clockUID != LipSyncOutput.deviceUID))
         if !engine.isRunning || engine.capture.isStalled || engine.capture.rateChanged || lipSyncArrived {
-            Log.note("capture restarting: " + (!engine.isRunning ? "not running" : engine.capture.isStalled ? "stalled"
-                : engine.capture.rateChanged ? "sample rate changed" : "lip-sync output appeared"))
+            // Once per reason a minute: waiting for a permission, this runs every 2 seconds.
+            let why = "capture restarting: " + (!engine.isRunning ? "not running" : engine.capture.isStalled ? "stalled"
+                : engine.capture.rateChanged ? "sample rate changed" : "lip-sync output appeared")
+            if why != lastRestartNote.text || HostClock.nowMs - lastRestartNote.atMs > 60_000 {
+                Log.note(why)
+                lastRestartNote = (why, HostClock.nowMs)
+            }
             // After a failed start, try again every 10 seconds rather than at every check.
             if HostClock.nowMs >= retryStartAtMs, let error = startEngine() {
                 problem = error
@@ -1364,7 +1375,7 @@ final class MultiSpeaker {
                                          "on": lipSync.wanted && LipSyncOutput.device != nil && Audio.defaultOutput == LipSyncOutput.device,
                                          "latencyMs": lipSyncLatencyMs, "clock": engine.clockUID ?? ""]]))
         case "/api/on":
-            let error = activate()
+            let error = activate(askAgain: true)
             stateDidChange()
             reply(error == nil ? 200 : 409, json(["ok": error == nil, "active": isActive, "error": error ?? ""]))
         case "/api/off":
