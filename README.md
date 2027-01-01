@@ -34,7 +34,7 @@
 
 <table>
   <tr>
-    <td width="46%"><img src="docs/images/panel-dark.png" alt="The panel: Multi-Speaker on, five devices ticked, each with its own volume"></td>
+    <td width="46%"><img src="docs/images/panel-dark.png" alt="The panel: Multi-Speaker on, five devices on, each with its own volume"></td>
     <td>
       <h3>🔊 One switch, every speaker</h3>
       <p>Turn on <b>Multi-Speaker</b> and tick what should play: the Mac's speakers, a Bluetooth speaker,
@@ -53,7 +53,7 @@
     <td width="46%" align="center"><img src="docs/images/phone-play-light.png" width="200" alt="The page on an iPhone: one round play button"></td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/images/microphone-dark.png" width="300" alt="The microphone question: Allow Once, Always Allow, Don't Allow"></td>
+    <td align="center"><img src="docs/images/microphone-dark.png" width="300" alt="The microphone question inside the panel: Allow Once, Always Allow, Don't Allow"></td>
     <td>
       <h3>⏱️ Sync in about a second</h3>
       <p>Every device is lined up on its own from the delay it reports, so nothing echoes. Click
@@ -249,9 +249,13 @@ Nothing is recorded or sent anywhere; the sound sent to iPhones and iPads stays 
 3. Tap the play button on the page.
 
 Each code pairs one device, while its window is open. **Copy Link** makes a link that works for 10
-minutes instead, to send to a device. The page has one button: play or stop. Each device gets a short name ("iPad 1", "iPhone 2"); to
-rename one, hover over it in the panel and click the pencil. It keeps playing with the screen locked
-and shows Play and Stop on the lock screen.
+minutes instead, to send to a device.
+
+The page has one button: play or stop. It keeps playing with the screen locked and shows Play and
+Stop on the lock screen. Each device gets a short name ("iPad 1", "iPhone 2"). To rename one, click
+its name in the panel, type, then press Return or click anywhere else; Escape leaves it as it was.
+To remove one, hover over it and click ⓧ. A device's round icon is its switch: click it to turn the
+device on or off; it's blue while it's on.
 
 ### Control Center switch (macOS 26)
 
@@ -547,11 +551,11 @@ Updated with every change.
   driver, the Control Center switch) has Apple silicon code, so it runs natively and the notice
   doesn't apply. It appeared once here because a test ran the download's Intel half on purpose.
 
-- Every button works, whatever app is in front: the ones that ask something (Sync and Surround's
-  microphone question, **+**, Forget…, Uninstall…) open their question in a
-  window that shows over any app and takes the first click. An ordinary alert stayed hidden while
-  another app was in front, so those buttons seemed to do nothing. Each button in the panel and the
-  Options menu was clicked to check it.
+- Every button works, whatever app is in front. The ones that ask something (Sync and Surround's
+  microphone question, **+**, Remove, Lip Sync, Uninstall…) ask inside the panel, on a card over it,
+  so the panel stays open: a question in a window of its own took a click outside the panel, which
+  closed it, and an ordinary alert stayed hidden while another app was in front. Return and Escape
+  answer it.
 - macOS's permission questions no longer freeze the panel: SoundMaxxing asks for System Audio
   Recording itself and starts once it's allowed (the panel says so meanwhile), and lists Bluetooth
   speakers once Bluetooth is allowed. Before, everything waited for the answer.
@@ -604,6 +608,14 @@ Updated with every change.
   page that isn't playing runs nothing at all. The 2-second timing check stays: it's what notices a
   stalled capture, a sample rate change or a struggling device within a couple of seconds.
 - Options shows the version at the bottom.
+- Renaming an iPhone or iPad works like renaming a file in Finder. Click its name (it's highlighted
+  under the pointer, which turns into a text cursor), type, then press Return, click the check in the
+  field or click anywhere else; Escape leaves it as it was. Each one has its own remove button (ⓧ,
+  on hover), which replaces Options > Forget iPhones and iPads….
+- The round icon is each device's switch, as in Control Center: click it to turn the device on or
+  off; it's blue while it's on (paler while Multi-Speaker is off). The check on the right of every row
+  is gone, and the rest of the row no longer switches, so renaming and removing can't switch a device
+  by accident.
 - The local API (command line, Control Center switch) answers only requests addressed to 127.0.0.1
   or localhost, which stops a website that points its own name at the Mac (DNS rebinding), and it
   checks its numbers. Its test endpoints need `SOUNDMAXXING_TEST_API=1`.

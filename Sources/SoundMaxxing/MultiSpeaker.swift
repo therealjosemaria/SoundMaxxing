@@ -994,8 +994,18 @@ final class MultiSpeaker {
         if Settings.tickedPages.contains(id) { deviceDidStart(id) }
     }
 
-    /// Whether any iPhone or iPad is paired.
-    var hasPairedPages: Bool { !PairedPages.ids.isEmpty }
+    /// Forgets one iPhone or iPad and disconnects it; it has to scan the Mac's code again. Its name and
+    /// volume are kept, in case it does.
+    func forgetPage(_ id: String) {
+        PairedPages.forget(id)
+        Settings.tickedPages = Settings.tickedPages.filter { $0 != id }
+        waitingForRoom.remove(id)
+        server.dropUnpaired()
+        updateDelay()
+        sentPageConfig = ""
+        pushPageSettings()
+        pagesDidChange()
+    }
 
     /// Forgets every paired iPhone and iPad and disconnects them; each has to scan the Mac's code again.
     func forgetPages() {

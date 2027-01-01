@@ -97,8 +97,6 @@ final class AppModel: ObservableObject {
     @Published private(set) var lipSyncOn = false
     /// The lip-sync driver is installed.
     @Published private(set) var lipSyncInstalled = false
-    /// Some iPhone or iPad is paired.
-    @Published private(set) var hasPairedPages = false
     /// How many iPhones and iPads can play at once on this network.
     @Published private(set) var pageLimit = WiFiGuard.startingLimit
     @Published private(set) var connecting: String?
@@ -126,8 +124,8 @@ final class AppModel: ObservableObject {
     private var lastActive: Bool?
     private var volumeObservation: Audio.VolumeObservation?
     private var observedVolumeDevice = AudioObjectID(kAudioObjectUnknown)
-    /// The + window while it's open, and its pairing code.
-    private var pairingWindow: (alert: FloatingAlert, code: String)?
+    /// A question shown inside the panel (see `PanelQuestion`), one at a time.
+    @Published private(set) var question: PanelQuestion?
 
     func start() {
         engine.onPagesChanged = { [weak self] in self?.refresh() }
@@ -187,9 +185,8 @@ final class AppModel: ObservableObject {
             Self.clickMenuBarIcon()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                 if scene.hasPrefix("microphone") {
-                    FloatingAlert.show(title: "Use the microphone for a moment?", message: "",
-                                       buttons: ["Allow Once", "Always Allow", "Don't Allow"],
-                                       icon: NSImage(systemSymbolName: "mic.fill", accessibilityDescription: nil)) { _ in }
+                    self.ask("Use the microphone for a moment?", buttons: ["Allow Once", "Always Allow", "Don't Allow"],
+                             icon: NSImage(systemSymbolName: "mic.fill", accessibilityDescription: nil)) { _ in }
                 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
                     // Onto the sharpest screen, top right, for 2x pictures.
@@ -261,11 +258,27 @@ final class AppModel: ObservableObject {
         timer?.tolerance = 0.2
     }
 
-    /// The panel closed: nothing is read on a timer any more.
+    /// The panel closed: nothing is read on a timer any more, and an open question goes unanswered.
     func panelClosed() {
         panelOpen = false
         timer?.invalidate()
         timer = nil
+        answer(-1)
+    }
+
+    /// Asks something inside the panel; the panel stays open around it. `handler` gets the button's
+    /// index, or -1 if the panel closed first.
+    func ask(_ title: String, _ message: String = "", buttons: [String], icon: NSImage? = nil, picture: NSImage? = nil,
+             tag: String? = nil, handler: @escaping (Int) -> Void) {
+        answer(-1)
+        question = PanelQuestion(title: title, message: message, icon: icon ?? NSApp.applicationIconImage, picture: picture,
+                                 buttons: buttons, tag: tag, handler: handler)
+    }
+
+    func answer(_ choice: Int) {
+        guard let open = question else { return }
+        question = nil
+        open.handler(choice)
     }
 
     /// What the panel shows, read on the engine's queue.
@@ -281,7 +294,6 @@ final class AppModel: ObservableObject {
         var openAtLogin = false
         var lipSyncOn = false
         var lipSyncInstalled = false
-        var hasPairedPages = false
     }
 
     /// Reads everything the panel shows, on the engine's queue, then shows it. Calls while one is under way
@@ -359,7 +371,6 @@ final class AppModel: ObservableObject {
         state.openAtLogin = SMAppService.mainApp.status == .enabled
         state.lipSyncInstalled = LipSyncOutput.isInstalled
         state.lipSyncOn = Settings.lipSyncEnabled && state.lipSyncInstalled
-        state.hasPairedPages = engine.hasPairedPages
         return state
     }
 
@@ -375,7 +386,6 @@ final class AppModel: ObservableObject {
         openAtLogin = state.openAtLogin
         lipSyncOn = state.lipSyncOn
         lipSyncInstalled = state.lipSyncInstalled
-        hasPairedPages = state.hasPairedPages
         if active != lastActive {
             lastActive = active
             if #available(macOS 26.0, *) { ControlCenter.shared.reloadControls(ofKind: Self.controlKind) }
@@ -534,53 +544,36 @@ final class AppModel: ObservableObject {
     private func withMicrophone(_ completion: @escaping (Bool) -> Void) {
         guard Microphone.uid() != nil else { return completion(false) }
         guard Settings.askBeforeMicrophone else { return Microphone.requestAccess(completion) }
-        FloatingAlert.show(title: "Use the microphone for a moment?", message: "",
-                           buttons: ["Allow Once", "Always Allow", "Don't Allow"],
-                           icon: NSImage(systemSymbolName: "mic.fill", accessibilityDescription: nil)) { choice in
+        ask("Use the microphone for a moment?", buttons: ["Allow Once", "Always Allow", "Don't Allow"],
+            icon: NSImage(systemSymbolName: "mic.fill", accessibilityDescription: nil)) { choice in
             switch choice {
             case 0: Microphone.requestAccess(completion)
             case 1:
                 self.setAskBeforeMicrophone(false)
                 Microphone.requestAccess(completion)
-            default: completion(false)
+            case 2: completion(false)
+            default: break  // the panel closed: nothing runs
             }
         }
     }
 
-    /// The + window: a QR code that pairs one iPhone or iPad (see `Pairing`). It closes by itself once the
+    /// The + question: a QR code that pairs one iPhone or iPad (see `Pairing`). It closes by itself once the
     /// device has paired. Copy Link keeps the link working for 10 minutes, to send it to the device.
     func addPage() {
-        if let open = pairingWindow {
-            open.alert.dismiss()
-            StreamServer.shared.endPairing(open.code)
-        }
         let code = StreamServer.shared.startPairing()
         let link = StreamServer.pageURL + "/#pair=" + code
-        var accessory: NSView?
-        if let image = Self.qrCode(for: link) {
-            let view = NSImageView(frame: NSRect(origin: .zero, size: image.size))
-            view.image = image
-            view.imageScaling = .scaleNone
-            accessory = view
-        }
-        let alert = FloatingAlert.show(title: "Scan with your iPhone or iPad", message: "", buttons: ["Done", "Copy Link"],
-                                       accessory: accessory) { [weak self] choice in
-            if self?.pairingWindow?.code == code { self?.pairingWindow = nil }
+        ask("Scan with your iPhone or iPad", buttons: ["Done", "Copy Link"], picture: Self.qrCode(for: link), tag: code) { choice in
             if choice == 1 {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(link, forType: .string)
             }
             StreamServer.shared.endPairing(code, keepForSeconds: choice == 1 ? 600 : 0)
         }
-        pairingWindow = (alert, code)
     }
 
-    /// A device paired with this code: its window closes.
+    /// A device paired with this code: its question closes.
     private func paired(_ code: String) {
-        if let open = pairingWindow, open.code == code {
-            open.alert.dismiss()
-            pairingWindow = nil
-        }
+        if question?.tag == code { answer(0) }
         refresh()
     }
 
@@ -591,9 +584,8 @@ final class AppModel: ObservableObject {
             engine.async { self.engine.setLipSync(on) }
             return refresh()
         }
-        FloatingAlert.show(title: "Turn on lip sync for video?",
-                           message: "SoundMaxxing adds a small audio driver so video waits for your speakers.",
-                           buttons: ["Turn On", "Cancel"], icon: NSApp.applicationIconImage) { choice in
+        ask("Turn on lip sync for video?", "SoundMaxxing adds a small audio driver so video waits for your speakers.",
+            buttons: ["Turn On", "Cancel"]) { choice in
             guard choice == 0 else { return }
             Settings.lipSyncEnabled = true
             DispatchQueue.global(qos: .userInitiated).async {
@@ -608,8 +600,7 @@ final class AppModel: ObservableObject {
 
     /// Asks, then removes SoundMaxxing completely (see `Uninstaller`) and quits.
     func uninstall() {
-        FloatingAlert.show(title: "Uninstall SoundMaxxing?", message: Uninstaller.summary, buttons: ["Uninstall", "Cancel"],
-                           icon: NSApp.applicationIconImage) { choice in
+        ask("Uninstall SoundMaxxing?", Uninstaller.summary, buttons: ["Uninstall", "Cancel"]) { choice in
             guard choice == 0 else { return }
             self.engine.onQueue { self.engine.prepareForQuit() }
             Uninstaller.run()
@@ -617,9 +608,12 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func forgetPages() {
-        FloatingAlert.show(title: "Forget all iPhones and iPads?", message: "", buttons: ["Forget", "Cancel"]) { choice in
-            if choice == 0 { self.engine.async { self.engine.forgetPages() } }
+    /// Removes one iPhone or iPad: it's forgotten and disconnected, and has to scan the code to come back.
+    func removePage(_ row: DeviceRow) {
+        ask("Remove “\(row.name)”?", "To add it again, scan the code.", buttons: ["Remove", "Cancel"],
+            icon: NSImage(systemSymbolName: Self.pageSymbol(row.name), accessibilityDescription: nil)) { choice in
+            guard choice == 0 else { return }
+            self.engine.async { self.engine.forgetPage(row.id) }
             self.refresh()
         }
     }
@@ -818,6 +812,18 @@ struct PanelView: View {
             .padding(.bottom, 10)
         }
         .frame(width: 320)
+        // Its own height, or more if a question's card needs it.
+        .frame(minHeight: model.question == nil ? nil : model.question?.picture == nil ? 260 : 440)
+        .fixedSize(horizontal: false, vertical: true)
+        .overlay {
+            if let question = model.question {
+                ZStack {
+                    // The panel behind, dimmed; clicks on it wait for the answer.
+                    Color.black.opacity(0.22).contentShape(Rectangle()).onTapGesture {}
+                    QuestionView(question: question) { model.answer($0) }
+                }
+            }
+        }
         .onAppear { model.panelOpened() }
         .onDisappear { model.panelClosed() }
     }
@@ -826,7 +832,8 @@ struct PanelView: View {
         let busy = model.connecting == row.id
         return DeviceRowView(symbol: row.symbol, name: row.name, ticked: row.ticked, available: row.available,
                              lit: model.active && row.ticked && row.available, interrupted: row.interrupted, busy: busy,
-                             action: { model.toggle(row) }, rename: row.isPage ? { model.rename(row.id, $0) } : nil) {
+                             action: { model.toggle(row) }, rename: row.isPage ? { model.rename(row.id, $0) } : nil,
+                             remove: row.isPage ? { model.removePage(row) } : nil) {
             if row.ticked && row.available {
                 VolumeSlider(value: Binding(get: { model.levels[row.id] ?? 1 }, set: { model.setLevel(row.id, $0) }), large: false)
             }
@@ -893,9 +900,11 @@ private struct PulsingMic: View {
     }
 }
 
-/// A device: a round icon that lights up while it plays, its name, a checkmark when ticked, and (when
-/// ticked) its volume slider. Click the row to tick or untick it. iPhones and iPads have a small pencil
-/// next to their name to rename them.
+/// A device: a round icon, blue when it's on (paler while Multi-Speaker is off), its name, and (when on)
+/// its volume slider, as in Control Center. The icon is its switch. An iPhone's or iPad's name is renamed
+/// the way a file is in Finder: click the name (it's highlighted under the pointer), type, then Return,
+/// the check in the field or a click anywhere else keeps it; Escape leaves it as it was. Hovering shows
+/// its remove button.
 private struct DeviceRowView<Extra: View>: View {
     let symbol: String
     let name: String
@@ -906,10 +915,14 @@ private struct DeviceRowView<Extra: View>: View {
     let busy: Bool
     let action: () -> Void
     let rename: ((String) -> Void)?
+    let remove: (() -> Void)?
     @ViewBuilder let extra: () -> Extra
     @State private var hovering = false
+    @State private var hoveringIcon = false
+    @State private var hoveringName = false
     @State private var editing = false
     @State private var draft = ""
+    @State private var clickAway = ClickAway()
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -917,68 +930,125 @@ private struct DeviceRowView<Extra: View>: View {
             HStack(spacing: 10) {
                 Button(action: action) {
                     ZStack {
-                        Circle().fill(interrupted && ticked ? Color.orange : lit ? Color.accentColor : Color.primary.opacity(0.1))
+                        Circle().fill(interrupted && ticked ? Color.orange
+                                      : ticked ? Color.accentColor.opacity(lit ? 1 : 0.45) : Color.primary.opacity(hoveringIcon ? 0.18 : 0.1))
+                            .brightness(ticked && hoveringIcon ? 0.08 : 0)
                         Image(systemName: symbol)
                             .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(lit || (interrupted && ticked) ? Color.white : Color.primary)
+                            .foregroundStyle(ticked ? Color.white : Color.primary)
                     }
                     .frame(width: 26, height: 26)
+                    .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .onHover { hoveringIcon = $0 }
+                .help(ticked ? "Turn off" : "Turn on")
                 if editing {
                     TextField("", text: $draft)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 13))
+                        .overlay(alignment: .trailing) {
+                            Button { finishEditing(keep: true) } label: {
+                                Image(systemName: "checkmark.circle.fill").font(.system(size: 13)).foregroundStyle(Color.accentColor)
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.trailing, 4)
+                            .help("Done")
+                        }
                         .focused($focused)
-                        .onSubmit(finishEditing)
-                        .onExitCommand { editing = false }
-                        .onAppear { focused = true }
+                        .onSubmit { finishEditing(keep: true) }
+                        .onExitCommand { finishEditing(keep: false) }
+                        .onChange(of: focused) { focused in if !focused { finishEditing(keep: true) } }
+                        .onAppear {
+                            focused = true
+                            clickAway.start()
+                        }
                 } else {
-                    Button(action: action) {
-                        HStack(spacing: 6) {
-                            Text(name).font(.system(size: 13)).lineLimit(1)
-                            Spacer(minLength: 8)
-                        }
-                        .contentShape(Rectangle())
+                    nameLabel
+                    Spacer(minLength: 8)
+                }
+                if let remove, hovering, !editing {
+                    Button(action: remove) {
+                        Image(systemName: "xmark.circle.fill").font(.system(size: 13)).foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
-                    if let rename, hovering {
-                        Button {
-                            draft = name
-                            editing = true
-                            _ = rename
-                        } label: {
-                            Image(systemName: "pencil").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        .help("Rename")
-                    }
+                    .help("Remove")
                 }
-                if busy {
-                    ProgressView().controlSize(.small)
-                } else if ticked {
-                    Button(action: action) {
-                        Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.accentColor)
-                    }
-                    .buttonStyle(.plain)
-                }
+                if busy { ProgressView().controlSize(.small) }
             }
             .opacity(available ? 1 : 0.45)
             .accessibilityElement(children: .combine)
             .accessibilityLabel("\(name), \(ticked ? "on" : "off")")
+            .accessibilityAction(named: "Rename") { if rename != nil { startEditing() } }
+            .accessibilityAction(named: "Remove") { remove?() }
             extra().padding(.leading, 36)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
-        .background(RoundedRectangle(cornerRadius: 7).fill(hovering ? Color.primary.opacity(0.07) : .clear))
         .padding(.horizontal, 6)
+        .contentShape(Rectangle())
         .onHover { hovering = $0 }
+        .onDisappear { if editing { finishEditing(keep: true) } }
     }
 
-    private func finishEditing() {
-        editing = false
-        rename?(draft)
+    /// The name: for a device that can be renamed, a click starts renaming, and the pointer shows it.
+    @ViewBuilder private var nameLabel: some View {
+        let text = Text(name).font(.system(size: 13)).lineLimit(1)
+        if rename != nil {
+            text.padding(.horizontal, 4).padding(.vertical, 1)
+                .background(RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(hoveringName ? 0.1 : 0)))
+                .padding(.horizontal, -4)
+                .contentShape(Rectangle())
+                .onHover { inside in
+                    guard inside != hoveringName else { return }
+                    hoveringName = inside
+                    if inside { NSCursor.iBeam.push() } else { NSCursor.pop() }
+                }
+                .onTapGesture { startEditing() }
+                .help("Rename")
+        } else {
+            text
+        }
     }
+
+    private func startEditing() {
+        if hoveringName {
+            NSCursor.pop()
+            hoveringName = false
+        }
+        draft = name
+        editing = true
+    }
+
+    private func finishEditing(keep: Bool) {
+        guard editing else { return }
+        editing = false
+        clickAway.stop()
+        if keep, draft != name { rename?(draft) }
+    }
+}
+
+/// While a name is being edited: a click anywhere outside its field ends the editing (the click still
+/// does what it does), as in Finder.
+private final class ClickAway {
+    private var monitor: Any?
+
+    func start() {
+        stop()
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
+            guard let window = event.window, let editor = window.firstResponder as? NSTextView,
+                  let field = editor.delegate as? NSView else { return event }
+            if !field.convert(field.bounds, to: nil).contains(event.locationInWindow) { window.makeFirstResponder(nil) }
+            return event
+        }
+    }
+
+    func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+    }
+
+    deinit { stop() }
 }
 
 /// Adds an iPhone or iPad: a plus in the same place as the devices' icons. The question mark on the
@@ -1005,9 +1075,6 @@ private struct OptionsView: View {
         }
         OptionRow(title: "Open at Login", checked: model.openAtLogin) { close(); model.setOpenAtLogin(!model.openAtLogin) }
         OptionRow(title: "Lip Sync for Video", checked: model.lipSyncOn) { close(); model.setLipSync(!model.lipSyncOn) }
-        if model.hasPairedPages {
-            OptionRow(title: "Forget iPhones and iPads…") { close(); model.forgetPages() }
-        }
         Divider().padding(.horizontal, 8).padding(.vertical, 4)
         OptionRow(title: "Uninstall SoundMaxxing…") { close(); model.uninstall() }
         Text("Version \(Self.version)")
@@ -1133,117 +1200,47 @@ private struct VolumeSlider: View {
     }
 }
 
-/// A question in a small window of its own, like an alert. It never blocks the app (a blocking alert hidden
-/// behind other windows froze the panel), and it's a panel that doesn't need SoundMaxxing in front: macOS
-/// doesn't let an app bring itself forward while you're in another one, and an ordinary alert window then
-/// stayed hidden, so the buttons that ask something (Sync, Surround, +, Uninstall…) seemed to do nothing.
-/// It opens on the screen you're using, takes the first click, and Return and Escape work.
-final class FloatingAlert: NSObject {
-    private static var open: [FloatingAlert] = []
-    private let panel = AlertPanel()
-    private let handler: (Int) -> Void
-
-    private init(_ handler: @escaping (Int) -> Void) {
-        self.handler = handler
-        super.init()
-    }
-
-    @discardableResult
-    static func show(title: String, message: String, buttons: [String], icon: NSImage? = nil, accessory: NSView? = nil,
-                     handler: @escaping (Int) -> Void) -> FloatingAlert {
-        let alert = FloatingAlert(handler)
-        open.append(alert)
-        let view = AlertView(icon: icon ?? NSApp.applicationIconImage, title: title, message: message, accessory: accessory,
-                             buttons: buttons) { [weak alert] choice in alert?.choose(choice) }
-        let host = FirstClickHostingView(rootView: view)
-        // The content fills the whole window, hidden title bar included, so the window is exactly its size.
-        if #available(macOS 14.0, *) { host.safeAreaRegions = [] }
-        let size = host.fittingSize
-        host.frame.size = size
-        alert.panel.contentView = host
-        alert.panel.setFrame(NSRect(origin: alert.panel.frame.origin, size: size), display: false)
-        // On the screen with the pointer, a little above the middle, like macOS's own alerts.
-        let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
-        if let area = screen?.visibleFrame {
-            let size = alert.panel.frame.size
-            alert.panel.setFrameOrigin(NSPoint(x: area.midX - size.width / 2, y: area.midY - size.height / 2 + area.height / 8))
-        }
-        alert.panel.orderFrontRegardless()
-        alert.panel.makeKey()
-        // A popover or menu closing just now can take the focus back: take it again once it's gone.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak alert] in
-            if let panel = alert?.panel, panel.isVisible { panel.makeKey() }
-        }
-        return alert
-    }
-
-    private func choose(_ choice: Int) {
-        panel.orderOut(nil)
-        Self.open.removeAll { $0 === self }
-        handler(choice)
-    }
-
-    /// Closes it without an answer (its handler isn't called).
-    func dismiss() {
-        panel.orderOut(nil)
-        Self.open.removeAll { $0 === self }
-    }
-}
-
-/// Takes a click even while its window isn't the focused one, so a button never needs a second click.
-private final class FirstClickHostingView<Content: View>: NSHostingView<Content> {
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-}
-
-/// The alert's window: floating, on every Space, and usable without activating the app.
-private final class AlertPanel: NSPanel {
-    init() {
-        super.init(contentRect: NSRect(x: 0, y: 0, width: 260, height: 160),
-                   styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel], backing: .buffered, defer: false)
-        titleVisibility = .hidden
-        titlebarAppearsTransparent = true
-        isMovableByWindowBackground = true
-        [.closeButton, .miniaturizeButton, .zoomButton].forEach { standardWindowButton($0)?.isHidden = true }
-        level = .floating
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        hidesOnDeactivate = false
-        isReleasedWhenClosed = false
-    }
-
-    override var canBecomeKey: Bool { true }
-}
-
-/// Laid out like a macOS alert: the icon, the question in bold, a line under it, and the buttons stacked,
-/// the first one the default (Return). Escape picks Cancel, Don't Allow or Done.
-private struct AlertView: View {
-    let icon: NSImage
+/// A question asked inside the panel (see `AppModel.ask`).
+struct PanelQuestion {
     let title: String
     let message: String
-    let accessory: NSView?
+    let icon: NSImage
+    let picture: NSImage?
     let buttons: [String]
-    let choose: (Int) -> Void
+    /// What it's about (the + question's pairing code), to close it from elsewhere.
+    let tag: String?
+    let handler: (Int) -> Void
+}
+
+/// A question on a card over the panel, laid out like a macOS alert: the icon, the question in bold, a line
+/// under it, a picture (the QR code) if any, and the buttons stacked, the first the default (Return).
+/// Escape picks Cancel, Don't Allow or Done. It's part of the panel, so the panel stays open: a separate
+/// window took a click outside the panel, which closed it.
+private struct QuestionView: View {
+    let question: PanelQuestion
+    let answer: (Int) -> Void
 
     var body: some View {
+        let buttons = question.buttons
         let cancel = buttons.lastIndex { ["Cancel", "Don't Allow", "Done"].contains($0) }
         VStack(spacing: 10) {
-            if icon.isTemplate {
-                Image(nsImage: icon).resizable().scaledToFit().frame(width: 34, height: 34).foregroundStyle(Color.accentColor)
-                    .padding(.bottom, 2)
+            if question.icon.isTemplate {
+                Image(nsImage: question.icon).resizable().scaledToFit().frame(width: 30, height: 30).foregroundStyle(Color.accentColor)
             } else {
-                Image(nsImage: icon).resizable().scaledToFit().frame(width: 56, height: 56)
+                Image(nsImage: question.icon).resizable().scaledToFit().frame(width: 48, height: 48)
             }
-            Text(title).font(.system(size: 13, weight: .semibold)).multilineTextAlignment(.center)
+            Text(question.title).font(.system(size: 13, weight: .semibold)).multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            if !message.isEmpty {
-                Text(message).font(.system(size: 11)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            if !question.message.isEmpty {
+                Text(question.message).font(.system(size: 11)).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if let accessory {
-                Hosted(view: accessory).frame(width: accessory.frame.width, height: accessory.frame.height)
+            if let picture = question.picture {
+                Image(nsImage: picture).interpolation(.none).frame(width: picture.size.width, height: picture.size.height)
             }
             VStack(spacing: 6) {
                 ForEach(Array(buttons.enumerated()), id: \.offset) { index, name in
-                    let button = Button { choose(index) } label: { Text(name).frame(maxWidth: .infinity) }
+                    let button = Button { answer(index) } label: { Text(name).frame(maxWidth: .infinity) }
                         .controlSize(.large)
                     if index == 0 {
                         button.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
@@ -1257,15 +1254,11 @@ private struct AlertView: View {
             .padding(.top, 4)
         }
         .padding(.horizontal, 18)
-        .padding(.top, 20)
-        .padding(.bottom, 16)
-        .frame(width: max(260, (accessory?.frame.width ?? 0) + 40))
+        .padding(.top, 18)
+        .padding(.bottom, 14)
+        .frame(width: 264)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(nsColor: .windowBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
+        .shadow(color: .black.opacity(0.25), radius: 14, y: 5)
     }
-}
-
-/// An AppKit view (the QR code) inside the alert.
-private struct Hosted: NSViewRepresentable {
-    let view: NSView
-    func makeNSView(context: Context) -> NSView { view }
-    func updateNSView(_ nsView: NSView, context: Context) {}
 }

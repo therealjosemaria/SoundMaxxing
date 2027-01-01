@@ -73,6 +73,12 @@ enum PairedPages {
         return Set(keys.keys)
     }
 
+    static func forget(_ id: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        keys[id] = nil
+    }
+
     static func forgetAll() {
         lock.lock()
         defer { lock.unlock() }
