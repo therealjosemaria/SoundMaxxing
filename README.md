@@ -195,7 +195,8 @@ cd SoundMaxxing
   updates.
 - `./build.sh release` makes the download the Terminal line uses (`build/SoundMaxxing.zip`, on the
   [Releases](https://github.com/therealjosemaria/SoundMaxxing/releases/latest) page): both kinds of
-  Mac, ad-hoc signed, without the Control Center switch.
+  Mac, ad-hoc signed (signed by the build itself, with no Apple certificate), without the Control
+  Center switch.
 
 ## Uninstall
 
@@ -286,34 +287,42 @@ soundmaxxing uninstall       # remove everything
 
 ## How it works
 
-- **One timeline:** a Core Audio process tap captures what the apps play (and mutes their own
+- **One timeline:** a Core Audio [process tap](https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps) captures what the apps play (and mutes their own
   output). SoundMaxxing plays it on every speaker itself. A sound captured at time C is heard on every
   speaker at C + the shared delay: each speaker's callback knows when the samples it writes will be
   heard (its timestamp plus its latency) and reads the capture at exactly that moment, resampling as
   needed. Speakers can't drift apart, because their position comes from the Mac's clock every time.
 - **Timing, without listening:** each speaker is fed early by its own delay. macOS reports most of it.
   What happens inside the speaker is added on top: a TV or monitor that states its audio delay in
-  its EDID (HDMI lip sync) gets that; other displays get a typical 70 ms; a Bluetooth speaker is
+  its [EDID](https://en.wikipedia.org/wiki/Extended_Display_Identification_Data) (the details a display sends the Mac) gets that; other displays get a typical 70 ms; a Bluetooth speaker is
   assumed to take 200 ms in all, of which macOS reports part. While it plays, every two seconds
   SoundMaxxing reads all of this again and follows any change, such as a speaker reconnecting or a
   sample rate change.
-- **What runs when:** only what keeps it in sync, each as seldom as that allows.
+- **What runs when:** only what keeps the sound in sync, each as seldom as that allows. What it
+  costs the Mac is under [The Mac itself](#-the-mac-itself).
 
-  | What | How often | Why |
-  | --- | --- | --- |
-  | Multi-Speaker off | Nothing | Waits for a click, a device or the network |
-  | Timing check | Every 2 s while playing | Follows reconnects, sample rate changes, dropouts, Wi‑Fi strain |
-  | Other apps | Every 10 s while playing | Rests after a minute with no sound |
-  | Resting | Nothing | Wakes about 0.5 s after an app plays |
-  | Volume | When it changes | macOS reports the volume keys and a speaker's own buttons |
-  | Sound to iPhones and iPads | Every 10 ms while one plays | Each 21 ms chunk leaves within 10 ms |
-  | A playing iPhone or iPad | Ping each second, report every 2 s | Stays locked to the Mac's clock |
-  | One that isn't playing | Nothing | The Mac says when to play |
-  | Panel | Every 2 s while open | Shows what's playing |
-  | Lip-sync output | Heartbeat each second while on | Goes away within 5 s if the app quits |
+  | What | How often | For | Why |
+  | --- | --- | --- | --- |
+  | **Off** | | | |
+  | Everything | Nothing | 🔋 Battery | Waits for a click, a device or the network |
+  | **Playing** | | | |
+  | Sound to each speaker | When it asks, about every 10 ms | 🔊 Sound | Each sample is read for the moment it's heard |
+  | Sound to iPhones and iPads | Every 10 ms | 🔊 Sound | Each 21 ms chunk leaves within 10 ms |
+  | Timing check | Every 2 s | 🔁 Sync | Follows reconnects, sample-rate changes and dropouts |
+  | Each iPhone or iPad | A ping each second, a report every 2 s | 🔁 Sync | Stays on the Mac's clock and reports its Wi‑Fi |
+  | Speakers connecting or leaving | When macOS says so | 🔁 Sync | Followed within a second |
+  | Volume | When it changes | 🎚 Volume | Every speaker follows the volume keys and its own buttons |
+  | Microphone | Only for Sync and Surround, about 1 s | 🔁 Sync | Measures what devices don't report |
+  | Wi‑Fi test | Once per new network, under 10 s | 📶 Wi‑Fi | Finds how many devices the network can carry |
+  | Lip-sync signal | Each second, while lip sync is on | 🎬 Lip sync | Its output goes within 5 s if the app quits |
+  | Is any app playing? | Every 10 s | 🔋 Battery | After a minute of silence it rests |
+  | **Resting** | | | |
+  | Everything | Nothing | 🔋 Battery | Wakes about 0.5 s after an app plays |
+  | **Any time** | | | |
+  | Panel | Every 2 s, only while open | 🖥 Panel | Shows what's playing |
+  | An iPhone or iPad that isn't playing | Nothing | 🔋 Battery | The Mac says when to play |
 
-  While it rests, the Mac's output is muted for the half second it takes to start again, so nothing
-  comes out undelayed.
+  Waking from rest, the Mac's output is muted for that half second, so nothing comes out undelayed.
 - **Sync with the microphone:** every device, and one reference (the Mac's own speakers when they
   play), plays a quiet 30 ms click, 250 ms apart. The microphone is recorded inside the capture (never
   started on its own: on macOS 26.6 that froze the audio service), so the clicks and the recording
@@ -326,7 +335,7 @@ soundmaxxing uninstall       # remove everything
   (clearing what a speaker built up, such as a Bluetooth speaker's buffer after a dropout), picks the
   shortest shared delay that covers everyone, and has each iPhone and iPad lock onto the Mac's clock
   again. Corrections made by hand (`soundmaxxing shift`) are kept.
-- **Lip sync:** a small audio driver (`Driver/`, an AudioServerPlugIn carried inside the app) adds an
+- **Lip sync:** a small audio driver (`Driver/`, an [AudioServerPlugIn](https://developer.apple.com/documentation/coreaudio/creating-an-audio-server-driver-plug-in) carried inside the app) adds an
   output named SoundMaxxing that plays nothing itself. While Multi-Speaker plays it's the Mac's
   output: apps play to it, SoundMaxxing captures their sound as always, and the output reports the
   shared delay (plus the 23 ms an app's sound takes to reach the capture, measured) as its latency.
@@ -334,23 +343,23 @@ soundmaxxing uninstall       # remove everything
   output exists only while SoundMaxxing keeps it (a heartbeat each second), so if the app quits or
   crashes it disappears within five seconds and macOS goes back to the Mac's own speakers. Its volume
   is the volume keys', on the Mac speakers' own scale.
-- **Surround:** each device plays 0.6 s of soft pink noise in turn; the microphone measures it between
+- **Surround:** each device plays 0.6 s of soft [pink noise](https://en.wikipedia.org/wiki/Pink_noise) in turn (a steady hiss, like rain, that covers every pitch evenly); the microphone measures it between
   300 Hz and 6 kHz, minus the room's own noise. The sliders are set so every device matches the
   quietest one (one far quieter than the rest stays at full instead), then it checks once more. The
   Mac's own speakers sit next to its microphone, so their reading is lowered by 9 dB.
 - **iPhones and iPads:** the page locks to the Mac's clock with ping round trips. Safari 18.4 and later
   report their own output delay (much longer with Bluetooth headphones), and the Mac sends that
   device's sound that much earlier. Older versions get a typical 30 ms.
-- **Sound quality:** every conversion uses a 64-tap windowed-sinc interpolator, flat to about 20 kHz
+- **Sound quality:** every conversion uses a 64-tap [windowed-sinc](https://en.wikipedia.org/wiki/Sinc_filter) interpolator, flat to about 20 kHz
   with unwanted tones below −94 dB. A speaker on the same clock as the capture (normally the Mac's own)
   gets the samples exactly, with no conversion. iPhones and iPads get their sound already converted
   to their own sample rate, so the browser never converts it (Safari would use linear
   interpolation), and play it as one continuous stream with no seams between chunks.
 - **Sending to iPhones and iPads:** chunks of 1024 frames, 16-bit, compressed without loss in the
-  style of FLAC (mid/side channels, a fixed predictor, Rice codes): the same sound in less Wi‑Fi time,
+  style of [FLAC](https://en.wikipedia.org/wiki/FLAC) (mid/side channels, a fixed predictor, Rice codes): the same sound in less Wi‑Fi time,
   about 1 Mbit/s per device for music (two-thirds of uncompressed), almost nothing for silence.
 - **Priority:** the WebSocket server runs on plain sockets (not Network.framework, which can't set the
-  mark), and every packet carries DSCP AF41 (interactive video). Routers map it to the Wi‑Fi video
+  mark), and every packet carries [DSCP](https://en.wikipedia.org/wiki/Differentiated_services) AF41, the mark for interactive video. Routers map it to the Wi‑Fi video
   queue for their half of the trip, and macOS sends it in the same queue from the Mac. When the Wi‑Fi
   is full, the music goes first and other traffic (a movie, a download) waits a moment or steps down
   its quality. Video players buffer ahead for exactly this; the music can't. Whether a router honors
@@ -391,8 +400,8 @@ How many speakers, iPhones and iPads one Mac can feed, and where it starts to st
 | | |
 | --- | --- |
 | 💻 Mac | MacBook Pro 14-inch (Apple M1 Pro, 2021), macOS 26.6 |
-| 📶 Router | TP-Link Archer VR1600v, Wi‑Fi 5 (802.11ac), WMM on |
-| 📡 Wi‑Fi | 5 GHz, channel 149, 80 MHz wide; the Mac's signal −72 dBm (fair), link 390 Mbit/s |
+| 📶 Router | TP-Link Archer VR1600v, Wi‑Fi 5 (802.11ac), [WMM](https://en.wikipedia.org/wiki/Wireless_Multimedia_Extensions) (Wi‑Fi priority) on |
+| 📡 Wi‑Fi | 5 GHz, channel 149, 80 MHz wide; the Mac's signal −72 [dBm](https://en.wikipedia.org/wiki/DBm) (fair), link 390 Mbit/s |
 | 📱 Receiving | an iPad and an iPhone near the router, both playing at once |
 | 🔈 Also playing | the Mac's speakers and an HDMI monitor |
 | 🎼 One device's worth | one uncompressed stream, 1.4 Mbit/s; real music, lossless, is about 1.0 Mbit/s |
@@ -419,6 +428,18 @@ late. The iPad alone, later, carried 64 devices' worth with no queue: the device
 room for everything else on the network and for the extra overhead of many separate devices.
 
 ### 💻 The Mac itself
+
+Everyday use on the same M1 Pro (8 cores, 16 GB), measured on 1 January 2027:
+
+| SoundMaxxing | CPU | Memory |
+| --- | ---: | ---: |
+| Off, or resting | 0% | 50 MB |
+| Playing to a monitor and the Mac's speakers | 3% of one core | 50 MB |
+| Playing to a monitor, a Bluetooth speaker, an iPhone and an iPad | 8% of one core | 50 MB |
+
+8% of one core is about 1% of the whole chip, and 50 MB is 0.3% of its memory. While the MacBook's own
+speakers play anything, even silence, macOS's sound processing adds about 29% of one core, as it does
+for any app.
 
 <p align="center"><img src="docs/images/mac-load.svg" width="860" alt="Mac load test: CPU used at 10, 50, 100, 150 and 200 simulated devices; 300 was too many"></p>
 
@@ -484,7 +505,7 @@ On an older router, 2.4 GHz or a weak signal, expect a lower limit: the test abo
   goes back to automatic.
 - Timing is exact where the Mac (and its microphone) sits; every metre of extra distance to a speaker
   adds about 3 ms.
-- The app isn't notarized. The Terminal line installs it without questions; a copy downloaded with a
+- The app isn't [notarized](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) (Apple's check for apps from outside the App Store, which needs a paid developer account). The Terminal line installs it without questions; a copy downloaded with a
   browser needs **Open Anyway** once, in System Settings > Privacy & Security.
 - If SoundMaxxing's icon isn't in the menu bar, the menu bar is full: macOS hides the icons that
   don't fit, leftmost first. ⌘-drag another icon off the menu bar to make room, then ⌘-drag
@@ -637,6 +658,9 @@ Updated with every change.
 - The repository says what it is in the words people search for: a description that starts "Free
   macOS menu bar app", 17 topics (bluetooth-speakers, multi-output, airfoil-alternative and more),
   and a Questions section with the questions people ask.
+- The README explains each technical term where it first appears (pink noise, EDID, DSCP and the
+  rest), with a link to a full explanation. "What runs when" lists everything that runs, how often,
+  what it's for and why, and everyday CPU and memory are under The Mac itself.
 - Fine-Tune Timing left Options: timing is automatic, and Sync measures what devices don't report. It
   stays on the command line (`soundmaxxing shift`, `reset-timing`).
 - Renaming an iPhone or iPad works like renaming a file in Finder. Click its name (it's highlighted
@@ -648,7 +672,7 @@ Updated with every change.
   is gone, and the rest of the row no longer switches, so renaming and removing can't switch a device
   by accident.
 - The local API (command line, Control Center switch) answers only requests addressed to 127.0.0.1
-  or localhost, which stops a website that points its own name at the Mac (DNS rebinding), and it
+  or localhost, which stops a website that points its own name at the Mac ([DNS rebinding](https://en.wikipedia.org/wiki/DNS_rebinding)), and it
   checks its numbers. Its test endpoints need `SOUNDMAXXING_TEST_API=1`.
 
 **Next**
