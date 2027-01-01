@@ -288,8 +288,17 @@ soundmaxxing uninstall       # remove everything
 - **Timing, without listening:** each speaker is fed early by its own delay. macOS reports most of it.
   What happens inside the speaker is added on top: a TV or monitor that states its audio delay in
   its EDID (HDMI lip sync) gets that; other displays get a typical 70 ms; a Bluetooth speaker is
-  assumed to take 200 ms in all, of which macOS reports part. Every two seconds SoundMaxxing reads
-  all of this again and follows any change, such as a speaker reconnecting or a sample rate change.
+  assumed to take 200 ms in all, of which macOS reports part. While it plays, every two seconds
+  SoundMaxxing reads all of this again and follows any change, such as a speaker reconnecting or a
+  sample rate change.
+- **What runs when:** off, nothing runs on a timer: SoundMaxxing waits for a click, a device or the
+  network, and connected iPhones and iPads send nothing either. On, it checks timing every two seconds,
+  and volume changes (the volume keys, a speaker's own buttons) come from macOS as they happen, with no
+  checking in between. Each playing iPhone or iPad sends a ping every second and a short report every
+  two seconds. When no app has played for a minute, it rests: speakers and capture stop, so macOS's
+  sound service idles and the Mac can sleep. It starts again about half a second after an app starts
+  playing; the Mac's output is muted for that moment, so nothing comes out undelayed. The panel reads
+  the devices every two seconds only while it's open.
 - **Sync with the microphone:** every device, and one reference (the Mac's own speakers when they
   play), plays a quiet 30 ms click, 250 ms apart. The microphone is recorded inside the capture (never
   started on its own: on macOS 26.6 that froze the audio service), so the clicks and the recording
@@ -566,8 +575,20 @@ Updated with every change.
   shows what it last read. Before, starting the capture could hold the panel for up to 1.5 s.
 - After a dropout the shared delay grows by 20 ms, up to 60 ms in all, and comes back down 20 ms
   after every 5 calm minutes; Sync resets it. Before, the extra time was undone straight away.
-- What a device reports can't push the shared delay past 1.5 s (a report counts up to 1 s), and odd
-  numbers in it can't crash the app.
+- What a device reports can't push the shared delay past 3 s (room for AirPlay's 2 s; an iPhone's or
+  iPad's report counts up to 1 s), and odd numbers in it can't crash the app.
+- Efficiency. Off, SoundMaxxing runs nothing: 0% CPU, against 1.8% and 45 wake-ups a second before
+  (each wake-up keeps the processor from its deepest sleep). Playing, it uses about 3% with almost no
+  wake-ups, against 4.8% and 32 a second: volume changes now come from macOS as they happen instead of
+  being checked five times a second, the panel is read only while it's open, and the device list is
+  read again only when macOS's devices change. The biggest cost was macOS's own: while any sound runs
+  on the MacBook Pro speakers, even silence, its sound services use about 29% of a core (20% plus 9%
+  for voice processing) and the Mac doesn't sleep on its own. So when no app has played for a minute,
+  SoundMaxxing rests: everything stops (0% for SoundMaxxing, 0.3% for macOS's sound service, nothing
+  keeping the Mac awake), and it starts again about half a second after an app plays. iPhones and iPads that aren't playing send nothing over the Wi‑Fi (before: a
+  ping a second and a report every two seconds), and the microphone's 3 MB buffer exists only while
+  it listens.
+- The shared delay has room for AirPlay speakers (about 2 s); it's capped at 3 s.
 - The local API (command line, Control Center switch) answers only requests addressed to 127.0.0.1
   or localhost, which stops a website that points its own name at the Mac (DNS rebinding), and it
   checks its numbers. Its test endpoints need `SOUNDMAXXING_TEST_API=1`.

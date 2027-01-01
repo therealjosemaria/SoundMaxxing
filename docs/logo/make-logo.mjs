@@ -142,4 +142,23 @@ writeFileSync(out('icon.svg'),
   </g>
 </svg>
 `);
+// The iPhone and iPad home screen icon: the same mark on a full black square (iOS rounds the corners
+// itself), at the same share of the width as on the app icon.
+const touchScale = (size * 0.66) / width;
+const touchX = size / 2 - ((minX + width / 2 + inkX) / 2) * touchScale, touchY = size / 2 - (minY + height / 2) * touchScale;
+writeFileSync(out('touch-icon.svg'),
+`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}">
+  <title>SoundMaxxing</title>
+  <defs>
+    <linearGradient id="black" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2c2c2e"/>
+      <stop offset="1" stop-color="#000000"/>
+    </linearGradient>
+  </defs>
+  <rect width="${size}" height="${size}" fill="url(#black)"/>
+  <g transform="translate(${touchX.toFixed(1)} ${touchY.toFixed(1)}) scale(${touchScale.toFixed(4)})">
+    ${mark('#ffffff')}
+  </g>
+</svg>
+`);
 console.log(`mark ${width.toFixed(1)} x ${height.toFixed(1)}`);

@@ -102,7 +102,39 @@ enum Audio {
     }
 
     /// Output devices a person would call a speaker.
+    /// The real output devices. Read from macOS only when its device list has changed (or after 10 s, in
+    /// case a change went unnoticed): it's asked often, and each read is many round trips to its sound
+    /// service.
     static func outputDevices() -> [OutputDevice] {
+        deviceCache.lock.lock()
+        defer { deviceCache.lock.unlock() }
+        if !deviceCache.watching {
+            deviceCache.watching = true
+            var addr = address(kAudioHardwarePropertyDevices)
+            AudioObjectAddPropertyListenerBlock(system, &addr, deviceCache.queue) { _, _ in
+                deviceCache.lock.lock()
+                deviceCache.list = nil
+                deviceCache.lock.unlock()
+            }
+        }
+        let now = Date()
+        if let list = deviceCache.list, now.timeIntervalSince(deviceCache.readAt) < 10 { return list }
+        let list = readOutputDevices()
+        deviceCache.list = list
+        deviceCache.readAt = now
+        return list
+    }
+
+    private final class DeviceCache {
+        let lock = NSLock()
+        let queue = DispatchQueue(label: "soundmaxxing.devices")
+        var list: [OutputDevice]?
+        var readAt = Date.distantPast
+        var watching = false
+    }
+    private static let deviceCache = DeviceCache()
+
+    private static func readOutputDevices() -> [OutputDevice] {
         ids(system, kAudioHardwarePropertyDevices).compactMap { id in
             guard !isAggregate(id),
                   !streamChannels(id, scope: kAudioDevicePropertyScopeOutput).isEmpty,
@@ -240,14 +272,16 @@ enum Audio {
         return AudioObjectSetPropertyData(system, &addr, 0, nil, UInt32(MemoryLayout<AudioObjectID>.size), &id) == noErr
     }
 
-    /// Watches one device's volume and mute: `handler` runs on the main queue right after either changes
-    /// (the volume keys, the panel's slider, or the device's own buttons). Keep the returned object alive.
+    /// Watches one device's volume and mute: `handler` runs on `queue` right after either changes (the
+    /// volume keys, the panel's slider, or the device's own buttons). Keep the returned object alive.
     final class VolumeObservation {
-        private let device: AudioObjectID
+        let device: AudioObjectID
+        private let queue: DispatchQueue
         private var registered: [(AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
 
-        init(device: AudioObjectID, handler: @escaping () -> Void) {
+        init(device: AudioObjectID, queue: DispatchQueue = .main, handler: @escaping () -> Void) {
             self.device = device
+            self.queue = queue
             let selectors: [(AudioObjectPropertySelector, AudioObjectPropertyElement)] = [
                 (kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioObjectPropertyElementMain),
                 (kAudioDevicePropertyVolumeScalar, kAudioObjectPropertyElementMain),
@@ -258,14 +292,14 @@ enum Audio {
                 var addr = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioDevicePropertyScopeOutput, mElement: element)
                 guard AudioObjectHasProperty(device, &addr) else { continue }
                 let block: AudioObjectPropertyListenerBlock = { _, _ in handler() }
-                if AudioObjectAddPropertyListenerBlock(device, &addr, .main, block) == noErr { registered.append((addr, block)) }
+                if AudioObjectAddPropertyListenerBlock(device, &addr, queue, block) == noErr { registered.append((addr, block)) }
             }
         }
 
         deinit {
             for (address, block) in registered {
                 var addr = address
-                AudioObjectRemovePropertyListenerBlock(device, &addr, .main, block)
+                AudioObjectRemovePropertyListenerBlock(device, &addr, queue, block)
             }
         }
     }

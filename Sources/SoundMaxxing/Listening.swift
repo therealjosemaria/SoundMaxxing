@@ -230,7 +230,7 @@ extension MultiSpeaker {
     /// the reference. `ids` limits it to those devices (nil: everything playing). About a second.
     /// Blocks: call it on a background thread. Returns a line per device.
     func listenSync(ids: [String]? = nil) throws -> [String] {
-        guard onQueue({ self.isActive }) else { throw ListenError.notOn }
+        guard onQueue({ self.wakeIfResting(); return self.isPlaying }) else { throw ListenError.notOn }
         let all = onQueue { self.playingTargets() }
         guard all.count >= 2 else { throw ListenError.nothingToDo }
         let reference = all.first { ids == nil || !ids!.contains($0.id) } ?? all[0]
@@ -304,7 +304,7 @@ extension MultiSpeaker {
     /// system, with no speaker standing out. Then checks once and fine-tunes. Blocks: call it on a
     /// background thread. Returns a line per device.
     func surroundBalance() throws -> [String] {
-        guard onQueue({ self.isActive }) else { throw ListenError.notOn }
+        guard onQueue({ self.wakeIfResting(); return self.isPlaying }) else { throw ListenError.notOn }
         let targets = onQueue { self.playingTargets() }
         guard targets.count >= 2 else { throw ListenError.nothingToDo }
         let hidden = onQueue { self.currentHiddenMs() }

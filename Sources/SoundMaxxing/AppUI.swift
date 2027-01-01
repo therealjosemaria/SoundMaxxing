@@ -121,6 +121,8 @@ final class AppModel: ObservableObject {
     private var maintaining = false
     private var refreshing = false
     private var refreshAgain = false
+    /// The panel is open: only then is it refreshed every 2 seconds; closed, only the menu bar icon follows.
+    private var panelOpen = false
     private var lastActive: Bool?
     private var volumeObservation: Audio.VolumeObservation?
     private var observedVolumeDevice = AudioObjectID(kAudioObjectUnknown)
@@ -153,8 +155,7 @@ final class AppModel: ObservableObject {
             self?.queueMaintenance()
         }
         followVolumeDevice()
-        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.maintain() }
-        maintain()
+        refresh()
         // Asks for Bluetooth now, off the main thread (macOS waits for the answer), then shows paired speakers.
         DispatchQueue.global(qos: .utility).async {
             _ = Bluetooth.disconnectedSpeakers()
@@ -239,7 +240,8 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Every couple of seconds (see `MultiSpeaker.maintain`). Skipped while the last one is still running.
+    /// After macOS's devices changed (see `MultiSpeaker.maintain`; it runs every 2 seconds by itself while
+    /// it plays). Skipped while the last one is still running.
     private func maintain() {
         guard !maintaining else { return }
         maintaining = true
@@ -248,6 +250,22 @@ final class AppModel: ObservableObject {
             DispatchQueue.main.async { self.maintaining = false }
         }
         refresh()
+    }
+
+    /// The panel opened: it shows everything, and stays current every 2 seconds while it's open.
+    func panelOpened() {
+        panelOpen = true
+        refresh()
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.refresh() }
+        timer?.tolerance = 0.2
+    }
+
+    /// The panel closed: nothing is read on a timer any more.
+    func panelClosed() {
+        panelOpen = false
+        timer?.invalidate()
+        timer = nil
     }
 
     /// What the panel shows, read on the engine's queue.
@@ -270,6 +288,7 @@ final class AppModel: ObservableObject {
     /// make one more afterwards.
     func refresh() {
         guard TestOptions.demo == nil else { return }  // the demo shows its example devices only
+        guard panelOpen else { return refreshIcon() }
         guard !refreshing else { refreshAgain = true; return }
         refreshing = true
         engine.async {
@@ -280,6 +299,21 @@ final class AppModel: ObservableObject {
                 if self.refreshAgain {
                     self.refreshAgain = false
                     self.refresh()
+                }
+            }
+        }
+    }
+
+    /// With the panel closed, only what the menu bar icon and the Control Center switch show.
+    private func refreshIcon() {
+        engine.async {
+            let active = self.engine.isActive, listening = self.engine.isListening
+            DispatchQueue.main.async {
+                self.active = active
+                self.listening = listening
+                if active != self.lastActive {
+                    self.lastActive = active
+                    if #available(macOS 26.0, *) { ControlCenter.shared.reloadControls(ofKind: Self.controlKind) }
                 }
             }
         }
@@ -784,7 +818,8 @@ struct PanelView: View {
             .padding(.bottom, 10)
         }
         .frame(width: 320)
-        .onAppear { model.refresh() }
+        .onAppear { model.panelOpened() }
+        .onDisappear { model.panelClosed() }
     }
 
     private func deviceRow(_ row: AppModel.DeviceRow) -> some View {

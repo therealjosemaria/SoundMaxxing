@@ -100,6 +100,11 @@ enum LegacyDevice {
 /// each speaker, iPhone and iPad reports about its own delay, and follows any change: a Bluetooth speaker
 /// reconnecting, a sample rate change, an iPad switching to Bluetooth headphones, Wi‑Fi getting slower.
 ///
+/// Nothing runs on a timer unless it plays. Off, it waits for a click, a device or the network. On, it checks
+/// timing every 2 seconds (`maintain`); volume changes arrive as notifications from macOS. When no app has
+/// played for a minute it rests (`rest`): speakers and capture stop, so macOS's sound service idles and
+/// the Mac can sleep, and it starts again the moment an app plays.
+///
 /// It all runs on its own queue (`queue`), never the main one: macOS's sound service can take a moment to
 /// answer (starting a capture, a speaker connecting, macOS asking for a permission), and the panel must
 /// never wait for it. Call everything here on that queue (`async`, or `onQueue` from a background
@@ -160,7 +165,18 @@ final class MultiSpeaker {
     private let lock = NSLock()
     private var masterGain: Float = 1
     private var sentPageConfig = ""
-    private var gainTimer: DispatchSourceTimer?
+    /// Every 2 seconds while it plays (`maintain`).
+    private var maintenanceTimer: DispatchSourceTimer?
+    /// Waits for another app to play while it rests (see `OtherApps`).
+    private lazy var otherApps = OtherApps(queue: queue)
+    /// Resting: on, but with speakers and capture stopped because no app plays (see `rest`).
+    private(set) var resting = false
+    /// When another app was last seen playing (host ms).
+    private var otherAppPlayedMs = 0.0
+    /// How long nothing has to play before it rests.
+    static let restAfterSeconds = 60.0
+    /// The own volume of each speaker whose slider is its own volume, watched while it plays.
+    private var ownVolumeWatchers: [String: Audio.VolumeObservation] = [:]
     /// What each iPhone or iPad last reported of its own output delay (ms), from its browser.
     private var reportedOutputMs: [String: Double] = [:]
     /// Devices that asked to play while the Wi‑Fi was full.
@@ -183,7 +199,10 @@ final class MultiSpeaker {
     /// The own volume (scalar) SoundMaxxing last set on each speaker, and when.
     private var hardwareSet: [String: (scalar: Float, at: Double)] = [:]
 
-    var isActive: Bool { Settings.wantsActive && engine.isRunning }
+    /// On, as the person sees it: playing, or resting until an app plays.
+    var isActive: Bool { Settings.wantsActive && (engine.isRunning || resting) }
+    /// Capturing and playing right now.
+    var isPlaying: Bool { Settings.wantsActive && engine.isRunning }
 
     /// The lip-sync output, on a Mac with its driver.
     let lipSync = LipSyncOutput()
@@ -221,13 +240,12 @@ final class MultiSpeaker {
         }
         server.apiHandler = { [weak self] path, query, reply in self?.handleAPI(path, query, reply) }
         server.start()
-        // Follow the volume keys closely: 5 times a second.
-        let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + 0.2, repeating: 0.2)
-        timer.setEventHandler { [weak self] in self?.applyGains() }
-        timer.resume()
-        gainTimer = timer
-        if Settings.wantsActive { _ = startEngine() } else { restoreHardwareVolumes() }
+        if Settings.wantsActive {
+            _ = startEngine()
+            startWatching()
+        } else {
+            restoreHardwareVolumes()
+        }
         pushPageSettings()
     }
 
@@ -236,14 +254,17 @@ final class MultiSpeaker {
         guard !connectedSpeakers().isEmpty || !Settings.tickedPages.isEmpty else { return "Tick at least one speaker first." }
         Settings.wantsActive = true
         lipSyncClockFailed = false
+        resting = false
+        otherApps.stop()
         let error = startEngine()
-        if error != nil { Settings.wantsActive = false }
+        if error != nil { Settings.wantsActive = false } else { startWatching() }
         pushPageSettings()
         return error
     }
 
     func deactivate() {
         Settings.wantsActive = false
+        stopWatching()
         releaseOutput()
         Settings.lipSyncMasterDb = nil
         lock.lock()
@@ -257,6 +278,7 @@ final class MultiSpeaker {
     /// The app is quitting: stop playing and give speakers their volume back; Multi-Speaker comes back on
     /// at the next launch if it was on.
     func prepareForQuit() {
+        stopWatching()
         releaseOutput()
         Settings.lipSyncMasterDb = nil
         lock.lock()
@@ -318,6 +340,7 @@ final class MultiSpeaker {
             // nothing itself.
             if let lipSyncOutput { switchToLipSync(lipSyncOutput) }
             manageHardwareVolumes(playing: connectedSpeakers())
+            watchOwnVolumes()
             problem = nil
         } catch {
             // Leave the Mac as it was, playing through its own output: nothing captures its sound now.
@@ -385,7 +408,8 @@ final class MultiSpeaker {
     /// Turns lip sync on or off (command line only; it's on by default where the driver is installed).
     func setLipSync(_ on: Bool) {
         Settings.lipSyncEnabled = on
-        guard isActive else { return on ? () : lipSync.turnOff() }
+        wakeIfResting()
+        guard isPlaying else { return on ? () : lipSync.turnOff() }
         if on {
             _ = startEngine()
         } else {
@@ -584,7 +608,7 @@ final class MultiSpeaker {
         var uids = Settings.selected.filter { $0 != uid }
         if on { uids.append(uid) }
         let error = setSelection(uids)
-        if on, error == nil, isActive { deviceDidStart(uid) }
+        if on, error == nil, isPlaying { deviceDidStart(uid) }
         return error
     }
 
@@ -611,13 +635,14 @@ final class MultiSpeaker {
 
     private func refreshSpeakers() {
         assignStartingLevels()
-        guard isActive else { return }
+        guard isPlaying else { return }
         let hidden = speakerHiddenMs()
         lock.lock()
         engine.setSpeakers(connectedSpeakers(), hiddenMs: hidden)
         updateDelayLocked()
         lock.unlock()
         manageHardwareVolumes(playing: connectedSpeakers())
+        watchOwnVolumes()
         applyGains()
     }
 
@@ -681,6 +706,7 @@ final class MultiSpeaker {
     /// Every speaker plays at its trim plus the volume keys' dB, so they keep their balance at any volume
     /// and reach silence together. The speaker the volume keys control gets their dB in hardware already.
     private func applyGains() {
+        guard isPlaying else { return }
         let (masterDb, masterUID) = master
         let keysUID = keysSpeaker(masterUID)
         masterGain = Self.gain(db: masterDb)
@@ -763,7 +789,8 @@ final class MultiSpeaker {
     /// every iPhone and iPad lock onto the Mac's clock again. The sound pauses for a moment. Corrections
     /// made by hand (Options > Fine-Tune Timing) are kept. Returns one line per device.
     func syncAll() throws -> [String] {
-        guard isActive else { throw SyncError.notOn }
+        wakeIfResting()
+        guard isPlaying else { throw SyncError.notOn }
         adoptPageReports()
         Timing.forgetDisplays()
         server.resyncPages()
@@ -939,10 +966,12 @@ final class MultiSpeaker {
             let delay = max(60, engine.delayMs - pageHiddenMs(id))
             let trim = Self.db(forLevel: level(of: id))
             let volume = isListening || TestOptions.muted ? 0 : Double(Self.gain(db: trim + masterDb))
-            configs[id] = StreamServer.PageConfig(delayMs: delay, enabled: state == "on", state: state, volume: volume.isFinite ? volume : 0)
+            // Resting: it shows as on, but gets no sound (and its page goes quiet on the Wi‑Fi).
+            configs[id] = StreamServer.PageConfig(delayMs: delay, enabled: state == "on" && isPlaying, state: state,
+                                                  volume: volume.isFinite ? volume : 0)
         }
         // Feeds for the sample rates of the pages that play.
-        let rates = active ? Set(server.speakers.filter { configs[$0.id]?.enabled == true }.map(\.rate)) : []
+        let rates = isPlaying ? Set(server.speakers.filter { configs[$0.id]?.enabled == true }.map(\.rate)) : []
         if rates != feedRates {
             feedRates = rates
             feeds.setRates(rates)
@@ -976,6 +1005,88 @@ final class MultiSpeaker {
         pushPageSettings()
     }
 
+    // MARK: - Resting and upkeep
+
+    /// Multi-Speaker is on: check timing (and whether other apps play) every 2 seconds while it plays.
+    private func startWatching() {
+        otherAppPlayedMs = HostClock.nowMs
+        startMaintenance()
+    }
+
+    /// Multi-Speaker is off: nothing runs any more.
+    private func stopWatching() {
+        stopMaintenance()
+        otherApps.stop()
+        resting = false
+        ownVolumeWatchers = [:]
+    }
+
+    private func startMaintenance() {
+        guard maintenanceTimer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 2, repeating: 2, leeway: .milliseconds(200))
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            let before = self.isActive
+            self.maintain()
+            if self.isActive != before { self.stateDidChange() }
+        }
+        timer.resume()
+        maintenanceTimer = timer
+    }
+
+    private func stopMaintenance() {
+        maintenanceTimer?.cancel()
+        maintenanceTimer = nil
+    }
+
+    /// No app has played for a while: stop the speakers and the capture, so macOS's sound service idles
+    /// and the Mac can sleep. Multi-Speaker stays on: the lip-sync output (if any) stays the Mac's output,
+    /// so apps that start playing go nowhere until it wakes, and iPhones and iPads stay connected.
+    private func rest() {
+        guard isPlaying, !isListening else { return }
+        lock.lock()
+        engine.stop()
+        lock.unlock()
+        ownVolumeWatchers = [:]
+        stopMaintenance()
+        resting = true
+        otherApps.watch { [weak self] in self?.wakeIfResting() }
+        sentPageConfig = ""
+        pushPageSettings()
+        stateDidChange()
+    }
+
+    /// An app plays (or something needs the speakers): start again. The Mac's own output is muted for the
+    /// moment it takes, so nothing comes out of it undelayed; the first quarter second or so is silent.
+    func wakeIfResting() {
+        guard resting, Settings.wantsActive else { return }
+        resting = false
+        otherApps.stop()
+        otherAppPlayedMs = HostClock.nowMs
+        let error = hushed { startEngine() }
+        if let error { problem = error }
+        startMaintenance()
+        sentPageConfig = ""
+        applyGains()
+        pushPageSettings()
+        stateDidChange()
+    }
+
+    /// The speakers whose slider is their own volume (a Bluetooth speaker like the JBL): their own buttons
+    /// move their slider. macOS says when their volume changes; nothing is checked on a timer.
+    private func watchOwnVolumes() {
+        var keep: [String: Audio.VolumeObservation] = [:]
+        for (uid, output) in engine.outputs where usesOwnVolume(uid) {
+            if let watcher = ownVolumeWatchers[uid], watcher.device == output.device {
+                keep[uid] = watcher
+            } else {
+                keep[uid] = Audio.VolumeObservation(device: output.device, queue: queue) { [weak self] in self?.applyGains() }
+            }
+        }
+        ownVolumeWatchers = keep
+    }
+
     // MARK: - Upkeep
 
     /// Every couple of seconds, so everything stays in time on its own: restart the capture if macOS's
@@ -983,8 +1094,8 @@ final class MultiSpeaker {
     /// report a different delay, follow what iPhones and iPads report, and give everyone more time if a
     /// speaker ran short.
     func maintain() {
+        guard Settings.wantsActive, !resting, !isListening else { return }
         adoptPageReports()
-        guard Settings.wantsActive, !isListening else { return pushPageSettings() }
         let lipSyncArrived = Settings.lipSyncEnabled && LipSyncOutput.isInstalled
             && (!lipSync.wanted || (!lipSyncClockFailed && LipSyncOutput.device != nil && engine.clockUID != LipSyncOutput.deviceUID))
         if !engine.isRunning || engine.capture.isStalled || engine.capture.rateChanged || lipSyncArrived {
@@ -1001,6 +1112,7 @@ final class MultiSpeaker {
             updateDelayLocked()
             lock.unlock()
             manageHardwareVolumes(playing: connectedSpeakers())
+            watchOwnVolumes()
             // A Bluetooth speaker that just (re)connected has a new delay: line it up again.
             for uid in started where Audio.outputDevices().first(where: { $0.uid == uid })?.isBluetooth == true {
                 deviceDidStart(uid)
@@ -1009,12 +1121,19 @@ final class MultiSpeaker {
         maintainLipSync()
         applyGains()
         guardWiFi()
+        // No other app has played for a minute: rest.
+        let now = HostClock.nowMs
+        if OtherApps.anyPlaying() {
+            otherAppPlayedMs = now
+        } else if now - otherAppPlayedMs > Self.restAfterSeconds * 1000 {
+            rest()
+        }
     }
 
     /// The device limit, the Wi‑Fi test, pausing a device that keeps breaking up, and letting waiting
     /// devices in when there's room (see `WiFiGuard`).
     private func guardWiFi() {
-        guard isActive, !server.bulkTestRunning else { return }
+        guard isPlaying, !server.bulkTestRunning else { return }
         let playing = playingPages()
         let actions = wifi.update(playing: playing, waiting: waitingForRoom.count, pageDelayMs: pageDelayMs)
         if actions.changed {
@@ -1076,7 +1195,7 @@ final class MultiSpeaker {
                                           "listening": socket.ipv4, "listenProblems": socket.problems,
                                           "paused": Array(wifi.paused.keys), "waiting": Array(waitingForRoom), "lastTest": wifi.lastProbe,
                                           "known": wifi.networkKey != nil]
-            reply(200, json(["active": isActive, "streaming": engine.isRunning, "delayMs": engine.delayMs, "masterDb": master.db.isFinite ? master.db : -999,
+            reply(200, json(["active": isActive, "streaming": engine.isRunning, "resting": resting, "otherAppsPlaying": OtherApps.anyPlaying(), "delayMs": engine.delayMs, "masterDb": master.db.isFinite ? master.db : -999,
                              "network": network,
                              "levels": Settings.levels, "captureRate": engine.capture.rate,
                              "masterGain": masterGain, "masterVolume": Audio.volume(of: Audio.defaultOutput) ?? -1,

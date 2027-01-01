@@ -198,27 +198,33 @@ final class SincTable {
     }
 }
 
-/// Recent mono samples tied to the host clock: the microphone, while a sync or balance listens.
+/// Recent mono samples tied to the host clock: the microphone, while a sync or balance listens. Its
+/// memory (3 MB) is there only while it listens.
 final class TimedRing {
     private let lock = NSLock()
-    private var buffer: [Float]
+    private var buffer: [Float] = []
+    private let capacity: Int
     private var written = 0
     private var rate: Double = 0
     private var anchorMs: Double = 0
     private var anchorIndex = 0
 
     init(seconds: Double, maxRate: Double) {
-        buffer = [Float](repeating: 0, count: Int(seconds * maxRate))
+        capacity = Int(seconds * maxRate)
     }
 
-    func reset() {
+    /// Empties it; `listening` makes room for recording, otherwise its memory goes.
+    func reset(listening: Bool = false) {
         lock.lock(); defer { lock.unlock() }
         written = 0
         rate = 0
+        if listening, buffer.count != capacity { buffer = [Float](repeating: 0, count: capacity) }
+        if !listening { buffer = [] }
     }
 
     func append(_ samples: UnsafeBufferPointer<Float>, startMs: Double, rate newRate: Double) {
         lock.lock(); defer { lock.unlock() }
+        guard !buffer.isEmpty else { return }
         if rate > 0 {
             let expected = anchorMs + Double(written - anchorIndex) / rate * 1000
             if newRate != rate || abs(expected - startMs) > 5 { written = 0 }
@@ -326,7 +332,7 @@ final class Capture {
         tapIndex = clockInputs  // the clock's own inputs (the microphone, if any) come first
         includesMicrophone = withMicrophone
         ring.reset()
-        microphone.reset()
+        microphone.reset(listening: withMicrophone)
         status = AudioDeviceCreateIOProcIDWithBlock(&procID, aggregate, nil) { [weak self] _, input, inputTime, output, _ in
             for buffer in UnsafeMutableAudioBufferListPointer(output) {
                 if let data = buffer.mData { memset(data, 0, Int(buffer.mDataByteSize)) }
@@ -607,8 +613,9 @@ final class PlaybackEngine {
     /// The device whose clock paces the capture now.
     private(set) var clockUID: String?
     private var lastUnderruns: [String: Int] = [:]
-    /// The shared delay at most: well inside what the capture keeps (4 seconds), whatever a device reports.
-    static let maxDelayMs = 1500.0
+    /// The shared delay at most, whatever a device reports: room for AirPlay speakers (about 2 seconds),
+    /// and well inside what the capture keeps (4 seconds).
+    static let maxDelayMs = 3000.0
     /// Extra time after speakers ran short of captured sound (see `checkUnderruns`), on top of what the
     /// devices need. 20 ms more each time, up to `maxExtraMs`; 20 ms less after each 5 minutes without a
     /// shortfall; none after Sync.

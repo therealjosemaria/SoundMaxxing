@@ -526,7 +526,14 @@ function connect() {
     } else if (message.type === "config") {
       if (reloadFor(message.version)) return;
       delayMs = message.delayMs;
+      const starting = message.enabled && !enabled;
       enabled = message.enabled;
+      if (starting) {
+        // Lock onto the Mac's clock afresh (it may have drifted while nothing played).
+        pings.length = 0;
+        for (let i = 0; i < 10; i++) setTimeout(ping, i * 100);
+        setTimeout(report, 1200);
+      }
       if (typeof message.name === "string" && message.name !== deviceName) { deviceName = message.name; $("name").textContent = deviceName; }
       if (output && typeof message.volume === "number") output.gain.setTargetAtTime(message.volume, ctx.currentTime, 0.05);
       pageState = message.state || (enabled ? "on" : "off");
@@ -625,10 +632,20 @@ function updateMediaSession() {
   } catch (e) {}
 }
 
-setInterval(ping, 1000);
-setInterval(() => {
+// While it plays: a ping every second (to stay locked to the Mac's clock) and a report every 2 seconds.
+// Otherwise it sends nothing: the Mac tells it when to play, and it locks on again then.
+function pingLoop() {
+  if (enabled) ping();
+  setTimeout(pingLoop, enabled ? 1000 : 5000);
+}
+pingLoop();
+function reportLoop() {
   showState();
   updateMediaSession();
+  if (enabled) report();
+  setTimeout(reportLoop, enabled ? 2000 : 5000);
+}
+function report() {
   if (socket && socket.readyState === WebSocket.OPEN) {
     const bufferedMs = ctx && nextFrame !== null ? (nextFrame / ctx.sampleRate - ctx.currentTime) * 1000 : 0;
     if (bufferedMs < 0) playing = false;
@@ -638,7 +655,8 @@ setInterval(() => {
       lateRecent: lateTimes.filter((t) => performance.now() - t < 10000).length, bulkBytes,
       soundRunning: ctx && ctx.state === "running" ? 1 : 0 }));
   }
-}, 2000);
+}
+reportLoop();
 
 // --- Start (needs a tap: browsers only allow sound after the user asks for it) ------
 function silentWavURL() {
