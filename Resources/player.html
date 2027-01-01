@@ -269,6 +269,13 @@ const sincTable = (() => {
 const SIZE = 1 << 17, MASK = SIZE - 1;
 const streamL = new Float32Array(SIZE), streamR = new Float32Array(SIZE);
 let streamEnd = 0, lastSeq = null, marks = [];  // marks: { index, frame }: stream index heard at context frame
+// Sound already handed to the browser, not yet finished: stopped when the timing jumps, so old and new
+// never play over each other (that made the sound swell and dip when the Mac moved the shared delay).
+let sources = [];
+function stopSources(fromSeconds) {
+  for (const s of sources) if (s.end > fromSeconds) { try { s.node.stop(Math.max(fromSeconds, ctx.currentTime)); } catch (e) {} }
+  sources = sources.filter((s) => s.end <= fromSeconds);
+}
 let readPos = null, nextFrame = null;
 let errorMs = 0, jumps = 0, lateChunks = 0, playing = false;
 const needs = [], lateTimes = [];
@@ -278,6 +285,7 @@ function needMs() {
   return sorted[Math.floor(sorted.length * 0.95)];
 }
 function resetPlayback() {
+  if (ctx) stopSources(0);
   streamEnd = 0; lastSeq = null; marks = []; readPos = null; nextFrame = null; playing = false;
 }
 function idealFrame(pos) {
@@ -331,6 +339,7 @@ function schedule() {
       ratio = 1 + Math.max(-0.002, Math.min(0.002, error / (rate * 0.5)));
     }
   }
+  const jumping = readPos === null && nextFrame !== null;
   if (readPos === null) {
     // Start (or jump) at the newest chunk that can still be heard on time.
     let mark = marks[marks.length - 1];
@@ -343,6 +352,7 @@ function schedule() {
       nextFrame += skip;
     }
     errorMs = 0;
+    if (jumping) stopSources(nextFrame / rate);
   }
   const count = Math.floor((available - readPos) / ratio);
   if (count < 64) return;
@@ -356,6 +366,9 @@ function schedule() {
   source.buffer = out;
   source.connect(output);
   source.start(nextFrame / rate);
+  const entry = { node: source, end: (nextFrame + count) / rate };
+  sources.push(entry);
+  source.onended = () => { sources = sources.filter((s) => s !== entry); };
   readPos += count * ratio;
   nextFrame += count;
   playing = true;
@@ -525,6 +538,8 @@ function connect() {
       showState();
     } else if (message.type === "config") {
       if (reloadFor(message.version)) return;
+      // A new shared delay: start again cleanly at it (once), rather than jumping chunk by chunk.
+      if (typeof message.delayMs === "number" && message.delayMs !== delayMs && playing) resetPlayback();
       delayMs = message.delayMs;
       const starting = message.enabled && !enabled;
       enabled = message.enabled;

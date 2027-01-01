@@ -692,6 +692,11 @@ Updated with every change.
   Tailscale Funnel): it accepts small text reports only, at most 30 an hour, files one issue per kind of
   crash and adds one comment a day for repeats, and holds a GitHub token that can only open issues on
   this repository. Tested end to end with a real macOS crash report.
+- iPhones and iPads keep a steady volume. When the shared delay changed, they played a moment of sound
+  twice or left a gap, which sounded like the volume going up and down. Now they stop the old sound
+  and start cleanly, and the shared delay moves seldom: up at once with 20 ms to spare, down only after
+  everyone has needed less for 30 seconds. Checked on an iPad and an iPhone: no jumps in 50 seconds,
+  against over 100 a minute before.
 - Fine-Tune Timing left Options: timing is automatic, and Sync measures what devices don't report. It
   stays on the command line (`soundmaxxing shift`, `reset-timing`).
 - Renaming an iPhone or iPad works like renaming a file in Finder. Click its name (it's highlighted

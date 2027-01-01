@@ -622,6 +622,13 @@ final class PlaybackEngine {
     private(set) var extraMs = 0.0
     static let maxExtraMs = 60.0
     private var extraChangedTicks = 0.0
+    /// Each move of the shared delay is a small jump on every device, so it moves seldom: up at once (with
+    /// 20 ms to spare, so a device that needs a little more each time doesn't move it every check), down
+    /// only once everyone has needed less for 30 seconds.
+    static let headroomMs = 20.0
+    static let lowerAfterSeconds = 30.0
+    private var lowerSinceTicks: Double?
+    private var highestWantedWhileLower = 0.0
 
     /// Starts capturing (muting the apps) and playing on `speakers`.
     func start(speakers: [String], hiddenMs: [String: Double], clockUID: String) throws {
@@ -689,9 +696,26 @@ final class PlaybackEngine {
         let slowest = outputs.values.map { $0.latencyTicks / HostTicks.perMs }.filter(\.isFinite).max() ?? 0
         let pages = pagesNeedMs.isFinite ? pagesNeedMs : 0
         let wanted = min(max(slowest + 90, pages, 120) + extraMs, Self.maxDelayMs)
-        // Only move when it matters: every move is a tiny skip.
-        if fromScratch || abs(wanted - delayMs) > 15 || wanted > delayMs {
-            delayTicks = (wanted / 10).rounded(.up) * 10 * HostTicks.perMs
+        func set(_ ms: Double) { delayTicks = (min(ms, Self.maxDelayMs) / 10).rounded(.up) * 10 * HostTicks.perMs }
+        if fromScratch {
+            set(wanted)
+            lowerSinceTicks = nil
+        } else if wanted > delayMs {
+            set(wanted + Self.headroomMs)
+            lowerSinceTicks = nil
+        } else if delayMs - wanted > Self.headroomMs + 15 {
+            // Everyone needs less: lower it once that has lasted, to the most anyone needed meanwhile.
+            let now = HostTicks.now
+            if lowerSinceTicks == nil { highestWantedWhileLower = wanted }
+            let since = lowerSinceTicks ?? now
+            lowerSinceTicks = since
+            highestWantedWhileLower = max(highestWantedWhileLower, wanted)
+            if now - since > Self.lowerAfterSeconds * 1000 * HostTicks.perMs {
+                set(highestWantedWhileLower + Self.headroomMs)
+                lowerSinceTicks = nil
+            }
+        } else {
+            lowerSinceTicks = nil
         }
     }
 
