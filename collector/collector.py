@@ -96,6 +96,19 @@ def short(value, limit=60):
     return re.sub(r"[^A-Za-z0-9 ._:+()\-]", "", str(value))[:limit]
 
 
+def code(value, limit=300):
+    """Inline code, on one line: shown as sent, never as a link or formatting."""
+    return "`" + re.sub(r"[`\r\n]", " ", text(value, limit)) + "`"
+
+
+def system_of(report):
+    """Like "macOS 26.6.1, MacBookPro18,3": digits and dots, then letters, digits and commas, so it can't
+    become a link."""
+    macos = re.sub(r"[^0-9.]", "", str(report.get("macos", "")))[:12] or "?"
+    model = re.sub(r"[^A-Za-z0-9,]", "", str(report.get("model", "")))[:24] or "?"
+    return f"macOS {macos}, {model}"
+
+
 def parse_crash(ips):
     """What macOS's crash report says: the exception and the crashed thread's frames."""
     try:
@@ -137,7 +150,7 @@ def file_issue(report, what, frames, report_id):
     known = json.load(open(known_path)) if os.path.exists(known_path) else {"kinds": {}, "days": {}}
     kind = hashlib.sha1((what + "\n".join(f[3:] for f in frames[:6])).encode()).hexdigest()[:10]
     version = short(report.get("app", "?"), 20)
-    system = f"macOS {short(report.get('macos', '?'), 20)}, {short(report.get('model', '?'), 30)}"
+    system = system_of(report)
     entry = known["kinds"].get(kind)
     today = time.strftime("%Y-%m-%d")
     if entry is None:
@@ -145,7 +158,7 @@ def file_issue(report, what, frames, report_id):
             return
         top = next((f.split(None, 2)[-1] for f in frames if "SoundMaxxing" in f), frames[0].split(None, 2)[-1] if frames else "")
         title = f"Crash: {short(what, 50)}" + (f" in {short(top, 60)}" if top else "") + f" ({version})"
-        body = (f"**SoundMaxxing {version}** on {system}\n\n**What happened:** {text(what, 300)}\n\n"
+        body = (f"**SoundMaxxing {version}** on {system}\n\n**What happened:** {code(what)}\n\n"
                 "**Where**, the thread that crashed:\n```\n" + text("\n".join(frames) or "(no frames)", 6000) + "\n```\n\n"
                 "<details><summary>What the app did just before</summary>\n\n```\n"
                 + text(report.get("log", "")[-6000:], 6000) + "\n```\n</details>\n\n"

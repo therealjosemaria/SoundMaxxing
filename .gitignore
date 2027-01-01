@@ -3,3 +3,4 @@ build/
 SoundMaxxingControl.xcodeproj/
 LocalDriver/
 tests/build/
+__pycache__/

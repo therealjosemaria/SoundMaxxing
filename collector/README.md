@@ -6,6 +6,8 @@ labelled `crash`: one issue per kind of crash, then one comment a day for repeat
 - `collector.py`: Python 3 standard library only. Listens on 127.0.0.1:8787. Accepts JSON reports up to
   512 KB, 30 an hour in all (3 per sender when Tailscale passes the sender's address), keeps the last
   2000 as files in `~/soundmaxxing-reports`, and never runs anything from them.
+- Issues show what a report says as code (the crash's description) or as plain digits, letters, dots and
+  commas (the macOS version and the Mac's model), so even a forged report can't add a link or formatting.
 - Only crash reports from released builds: each release carries `build-ids.txt` (written by
   `./build.sh release`), and a report must be macOS's crash report for SoundMaxxing, with the version
   and build ID of a release. Anything else is turned away. The app is open source, so no key inside it

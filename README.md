@@ -836,6 +836,12 @@ Updated with every change.
   devices that can't play well next to that iPhone's page, and of Options. The lip-sync pictures have
   the new icon. `docs/images/make-pictures.mjs` takes them all from the demo mode (new scenes: `add`,
   `trouble`, `options`) and the real page in Chrome, so they can be taken again after a change.
+- Crash report issues can't carry links or formatting, even from a forged report: the crash's
+  description is shown as code, and the macOS version and the Mac's model keep only digits, letters,
+  dots and commas (the model used to lose its comma). Checked from the internet: a report that isn't
+  macOS's crash report for a released build is refused, a fourth report from one sender within the hour
+  is turned away, a made-up sender address doesn't get around that, a report over 512 KB is refused,
+  and nothing else on the collector's machine answers.
 
 **Next**
 
