@@ -75,6 +75,10 @@ enum NetworkIdentity {
 /// - When the Wi‑Fi is too busy anyway (other people's downloads, say), a struggling device first gets
 ///   lighter sound (fewer bits, in `StreamServer`), new devices wait, and only a device that keeps breaking
 ///   up is paused; it resumes on its own when things calm down.
+/// - A device that falls behind by itself, with its Wi‑Fi fine (Safari in the background, say), is paused
+///   sooner: lighter sound can't help it. One paused in the background plays again as soon as its page is
+///   in front again. Nobody else waits for a struggling device: its report counts only so far
+///   (`MultiSpeaker.maxPageNeedMs`).
 final class WiFiGuard {
     static let startingLimit = 24
     static let hardLimit = 64
@@ -88,9 +92,20 @@ final class WiFiGuard {
     /// Past 40 devices' worth the limit would stay at 24 anyway (0.6 × 40), so the test stops there.
     static let probeSteps = [4, 8, 16, 24, 32, 40]
 
+    /// Why a device was paused, which says what would help (shown on the Mac and on the device).
+    enum PauseReason: String {
+        /// Its page was in the background and fell behind (iOS gives such a page less time).
+        case background
+        /// Its Wi‑Fi couldn't carry the sound: a queue on the way, sound dropped, or lighter sound needed.
+        case wifi
+        /// It fell behind by itself, in front, with its Wi‑Fi fine.
+        case slow
+    }
+
     struct Pause {
         var until: Double
         var backoffMs: Double
+        var reason: PauseReason
     }
 
     private(set) var networkKey: String?
@@ -103,6 +118,8 @@ final class WiFiGuard {
     private var strainSince: Double?
     private var raisedAt: Double?
     private var breaking: [String: Int] = [:]
+    /// Whether the Wi‑Fi showed strain while a device was breaking up (so it's the Wi‑Fi, not the device).
+    private var breakingOnWiFi: [String: Bool] = [:]
     private var lastCounters: [String: (late: Double, drops: Double)] = [:]
     private var resumedAt: [String: (at: Double, backoffMs: Double)] = [:]
     private var playingSince: [String: Double] = [:]
@@ -117,6 +134,14 @@ final class WiFiGuard {
     var measured: Bool { networkKey.map { Settings.networkLimits[$0] != nil } ?? false }
 
     func isPaused(_ id: String) -> Bool { paused[id] != nil }
+    func pauseReason(_ id: String) -> PauseReason? { paused[id]?.reason }
+
+    /// Whether the Mac's own view of a page's connection shows the Wi‑Fi can't keep up: a queue that stays,
+    /// sound dropped rather than sent late, or lighter sound needed.
+    static func wifiStrained(_ page: WebSpeaker) -> Bool {
+        let s = page.stats
+        return (s["queueMs"] ?? 0) > 50 || (s["droppedNow"] ?? 0) > 0 || (s["droppedRecent"] ?? 0) > 0 || page.bits < 16
+    }
 
     /// Whether a page's connection shows strain right now: a queue that stays, sound dropped or sent with
     /// fewer bits, chunks arriving late, or most of its head start used up on the way.
@@ -134,8 +159,10 @@ final class WiFiGuard {
     }
 
     /// Every couple of seconds while Multi-Speaker plays. `playing`: the pages that play (ticked, connected,
-    /// not paused); `waiting`: how many want to play but have no room.
-    func update(playing: [WebSpeaker], waiting: Int, pageDelayMs: (String) -> Double, now: Double = HostClock.nowMs) -> Actions {
+    /// not paused); `pausedPages`: the ticked, connected pages it paused; `waiting`: how many want to play
+    /// but have no room.
+    func update(playing: [WebSpeaker], pausedPages: [WebSpeaker] = [], waiting: Int, pageDelayMs: (String) -> Double,
+                now: Double = HostClock.nowMs) -> Actions {
         var actions = Actions()
         if calmSince == nil { calmSince = now }
         if now - keyCheckedAt > 10_000 {
@@ -145,6 +172,7 @@ final class WiFiGuard {
                 networkKey = key
                 paused = [:]
                 breaking = [:]
+                breakingOnWiFi = [:]
                 resumedAt = [:]
                 raisedAt = nil
                 actions.changed = true
@@ -163,7 +191,9 @@ final class WiFiGuard {
             strainSince = nil
         }
 
-        // A device that keeps breaking up is paused; it comes back when things are calm again.
+        // A device that keeps breaking up is paused; it comes back when things are calm again. On a Wi‑Fi that
+        // can't keep up it first gets lighter sound, so it has six checks (three once it's down to 10 bits);
+        // a device that falls behind by itself gets three: lighter sound can't help it.
         for page in playing {
             let late = page.stats["lateChunks"] ?? 0, drops = page.stats["droppedTotal"] ?? 0
             let before = lastCounters[page.id]
@@ -171,17 +201,27 @@ final class WiFiGuard {
             guard let before, (page.stats["soundRunning"] ?? 0) > 0 else { continue }
             let broke = late > before.late || drops > before.drops
             breaking[page.id] = broke ? (breaking[page.id] ?? 0) + 1 : 0
+            breakingOnWiFi[page.id] = broke && (breakingOnWiFi[page.id] == true || Self.wifiStrained(page))
             let count = breaking[page.id] ?? 0
-            if (count >= 3 && page.bits <= 10) || count >= 6 {
+            let onWiFi = breakingOnWiFi[page.id] == true
+            if onWiFi ? (count >= 3 && page.bits <= 10) || count >= 6 : count >= 3 {
                 var backoff = 30_000.0
                 if let last = resumedAt[page.id], now - last.at < 60_000 { backoff = min(last.backoffMs * 2, 300_000) }
-                paused[page.id] = Pause(until: now + backoff, backoffMs: backoff)
+                let reason: PauseReason = onWiFi ? .wifi : (page.stats["hidden"] ?? 0) > 0 ? .background : .slow
+                paused[page.id] = Pause(until: now + backoff, backoffMs: backoff, reason: reason)
                 breaking[page.id] = 0
+                breakingOnWiFi[page.id] = false
                 actions.changed = true
             }
         }
         let calmFor = now - (calmSince ?? now)
-        for (id, pause) in paused where now >= pause.until && calmFor >= 10_000 {
+        for (id, pause) in paused {
+            // Paused in the background and now in front again (its page says so as soon as it's opened):
+            // it plays again at once. Otherwise after its pause, once the Wi‑Fi has been calm for 10 s.
+            let inFront = pause.reason == .background && pausedPages.contains { page in
+                page.id == id && (page.stats["hidden"] ?? 1) == 0 && (page.stats["ageMs"] ?? 1e9) < MultiSpeaker.staleReportMs
+            }
+            guard inFront || (now >= pause.until && calmFor >= 10_000) else { continue }
             paused[id] = nil
             resumedAt[id] = (now, pause.backoffMs)
             lastCounters[id] = nil

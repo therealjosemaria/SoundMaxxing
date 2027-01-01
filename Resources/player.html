@@ -138,11 +138,14 @@ function deviceKind() {
   if (/iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return "iPad";
   if (/iPhone/.test(ua)) return "iPhone";
   if (/Android/.test(ua)) return "Android";
+  if (/Macintosh/.test(ua)) return "Mac";
   return "Browser";
 }
 
 let ctx = null, output = null, socket = null, started = false, refusedReason = null, keepAlive = null;
 let delayMs = 200, enabled = false, pageState = "new", freshStart = false, deviceName = "";
+// Why the Mac can't play this device now ("room", "background", "wifi", "slow"), and whether it's muted there.
+let pauseReason = "", mutedOnMac = false;
 
 // --- The Mac's clock --------------------------------------------------------------
 // offsetMs = Mac time - this device's performance.now(). From ping round trips: the quickest
@@ -502,6 +505,7 @@ function scheduleReconnect(delay) {
 // device's own output delay again, and play from exactly the right moment.
 function resync() {
   pings.length = 0;
+  needs.length = 0;
   outputMs = null;
   outputSamples = 0;
   resetPlayback();
@@ -542,7 +546,11 @@ function connect() {
       if (typeof message.delayMs === "number" && message.delayMs !== delayMs && playing) resetPlayback();
       delayMs = message.delayMs;
       const starting = message.enabled && !enabled;
+      // Starting or stopping: what this device needs is measured afresh, not from before.
+      if (message.enabled !== enabled) { needs.length = 0; lateTimes.length = 0; }
       enabled = message.enabled;
+      pauseReason = message.reason || "";
+      mutedOnMac = message.muted === true;
       if (starting) {
         // Lock onto the Mac's clock afresh (it may have drifted while nothing played).
         pings.length = 0;
@@ -587,6 +595,29 @@ const ICONS = {
   no: '<path d="M7 7l10 10M17 7L7 17" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>',
   scan: '<path d="M4.5 4.5h5v5h-5zM14.5 4.5h5v5h-5zM4.5 14.5h5v5h-5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M14 14h2.5v2.5H14zM17.5 17.5H20V20h-2.5zM14 17.5h2.5V20H14zM17.5 14H20v2.5h-2.5z" fill="currentColor"/>',
 };
+// The line under the button: how to pair, or why the Mac can't play this device now and what helps.
+const HINTS = {
+  unpaired: "On your Mac, click + and scan the code.",
+  room: "The Wi‑Fi is full right now. This plays as soon as there's room.",
+  wifi: "The Wi‑Fi is too weak here. Move closer to the router; this plays again by itself.",
+  background: "Paused while this page was in the background. It plays again in a moment.",
+  slow: "This device fell behind. It plays again by itself.",
+  muted: "Muted on the Mac.",
+};
+// The same, shorter, for the lock screen and Control Center.
+const NOW_PLAYING = { room: "Waiting for room on the Wi‑Fi", wifi: "Paused: weak Wi‑Fi", background: "Paused: open this page to play",
+  slow: "Paused: fell behind", muted: "Muted on the Mac" };
+function setHint(text) {
+  const hint = $("hint");
+  hint.hidden = !text;
+  if (text && hint.textContent !== text) hint.textContent = text;
+}
+// What's keeping this device quiet, if anything: a HINTS key.
+function quietReason() {
+  if (pageState === "full") return HINTS[pauseReason] ? pauseReason : "room";
+  if (pageState === "on" && mutedOnMac) return "muted";
+  return null;
+}
 let buttonAction = null, shown = "";
 function setButton(look, icon, label, action) {
   buttonAction = action;
@@ -599,7 +630,8 @@ function setButton(look, icon, label, action) {
   $("icon").innerHTML = ICONS[icon];
 }
 function showState() {
-  $("hint").hidden = !unpaired || pairing;
+  const reason = started && !unpaired && !refusedReason && !replaced && socket && socket.readyState === WebSocket.OPEN ? quietReason() : null;
+  setHint(unpaired && !pairing ? HINTS.unpaired : reason ? HINTS[reason] : null);
   if (pairing) return setButton("wait", "wait", "Pairing", null);
   if (unpaired) return setButton("no", "scan", "Not paired", null);
   if (!started) return setButton("start", "play", "Start", start);
@@ -608,7 +640,7 @@ function showState() {
   if (!socket || socket.readyState !== WebSocket.OPEN) return setButton("wait", "wait", "Connecting", null);
   if (ctx && ctx.state !== "running") return setButton("resume", "resume", "Resume", resume);
   switch (pageState) {
-    case "full": return setButton("no", "no", "Wi-Fi is busy", join);
+    case "full": return setButton("no", "no", pauseReason && pauseReason !== "room" ? "Paused" : "Wi-Fi is busy", join);
     case "on": return setButton("stop", "stop", "Stop", leave);
     default: return setButton("start", "play", "Play", join);
   }
@@ -643,7 +675,8 @@ function setUpMediaSession() {
 function updateMediaSession() {
   if (!("mediaSession" in navigator) || !started) return;
   try {
-    navigator.mediaSession.metadata = new MediaMetadata({ title: deviceName || "SoundMaxxing", artist: "SoundMaxxing" });
+    const reason = quietReason();
+    navigator.mediaSession.metadata = new MediaMetadata({ title: deviceName || "SoundMaxxing", artist: reason ? NOW_PLAYING[reason] : "SoundMaxxing" });
     navigator.mediaSession.playbackState = pageState === "on" ? "playing" : "paused";
   } catch (e) {}
 }
@@ -666,7 +699,7 @@ function report() {
       rate: ctx ? ctx.sampleRate : 0, bufferedMs,
       outputMs: outputSamples >= 50 ? outputMs : null,
       lateRecent: lateTimes.filter((t) => performance.now() - t < 10000).length, bulkBytes,
-      soundRunning: ctx && ctx.state === "running" ? 1 : 0 }));
+      soundRunning: ctx && ctx.state === "running" ? 1 : 0, hidden: document.hidden ? 1 : 0 }));
   }
 }
 
@@ -712,7 +745,10 @@ async function start() {
 
 $("button").addEventListener("click", () => { if (buttonAction) buttonAction(); });
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden || !started) return;
+  if (!started) return;
+  // The Mac hears at once whether this page is in front: one paused in the background plays again.
+  report();
+  if (document.hidden) return;
   tryResume();
   connect();  // does nothing if already connected or connecting
   showState();

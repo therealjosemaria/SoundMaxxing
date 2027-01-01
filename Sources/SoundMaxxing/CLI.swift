@@ -12,6 +12,7 @@ enum CLI {
       status                  show what's playing, each speaker's timing and volume
       sync                    line up every speaker again from the delay each one reports (no microphone)
       volume <name> <0-100>   set one speaker's, iPhone's or iPad's volume within Multi-Speaker
+      mute | unmute <name>    silence one speaker, iPhone or iPad (it stays in time), or bring it back
       connect <speaker>       connect a paired Bluetooth speaker
       pages                   show iPhones and iPads with the player page open
       tick-page <name> [off]  tick (or untick) an iPhone or iPad
@@ -93,6 +94,13 @@ enum CLI {
             guard let reply = callApp("/api/volume?name=\(encode(name))&value=\(percent)") else { return fail("Open the SoundMaxxing app first.") }
             guard reply["ok"] as? Bool == true else { return fail(reply["error"] as? String ?? "No match.") }
             print("\(reply["name"] as? String ?? name): \(Int(percent))%")
+        case "mute", "unmute":
+            let name = rest.joined(separator: " ")
+            guard !name.isEmpty else { return fail("usage: \(arguments[0]) <name>") }
+            let on = arguments[0] == "mute"
+            guard let reply = callApp("/api/mute?name=\(encode(name))&on=\(on ? 1 : 0)") else { return fail("Open the SoundMaxxing app first.") }
+            guard reply["ok"] as? Bool == true else { return fail(reply["error"] as? String ?? "No match.") }
+            print("\(reply["name"] as? String ?? name): \(on ? "muted" : "unmuted")")
         case "connect":
             let query = rest.joined(separator: " ")
             guard !query.isEmpty,

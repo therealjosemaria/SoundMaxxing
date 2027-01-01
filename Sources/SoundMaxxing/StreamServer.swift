@@ -38,6 +38,10 @@ final class StreamServer {
         var enabled: Bool
         var state: String
         var volume: Double = 1
+        /// Why it can't play now, when `state` is "full" (see `MultiSpeaker.pageState`).
+        var reason = ""
+        /// Muted on the Mac: it plays in time, silently.
+        var muted = false
     }
 
     /// The queue the callbacks below run on (MultiSpeaker's own; see `MultiSpeaker.queue`). Set it before `start`.
@@ -536,7 +540,7 @@ final class StreamServer {
 
     private static func kind(_ sent: Any?) -> String {
         let kind = sent as? String ?? "Browser"
-        return ["iPad", "iPhone", "Android", "Browser"].contains(kind) ? kind : "Browser"
+        return ["iPad", "iPhone", "Mac", "Android", "Browser"].contains(kind) ? kind : "Browser"
     }
 
     private func drop(_ key: ObjectIdentifier) {
@@ -567,7 +571,7 @@ final class StreamServer {
         guard let id = peer.id else { return }
         let config = configs[id] ?? fallback
         send(["type": "config", "delayMs": config.delayMs, "enabled": config.enabled, "state": config.state, "volume": config.volume,
-              "version": pageVersion, "name": peer.name], to: peer)
+              "reason": config.reason, "muted": config.muted, "version": pageVersion, "name": peer.name], to: peer)
     }
 
     private func send(_ message: [String: Any], to peer: Peer) {

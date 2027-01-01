@@ -21,6 +21,12 @@ enum Settings {
         get { store.dictionary(forKey: "hiddenLatencyMs") as? [String: Double] ?? [:] }
         set { store.set(newValue, forKey: "hiddenLatencyMs") }
     }
+    /// Speakers, iPhones and iPads muted in the panel: they keep playing in time, silently, so they're
+    /// back at once.
+    static var muted: Set<String> {
+        get { Set(store.stringArray(forKey: "mutedDevices") ?? []) }
+        set { store.set(newValue.sorted(), forKey: "mutedDevices") }
+    }
     /// Volume of each speaker, iPhone and iPad within Multi-Speaker (0...1).
     static var levels: [String: Double] {
         get { store.dictionary(forKey: "deviceLevels") as? [String: Double] ?? [:] }
@@ -130,8 +136,10 @@ final class MultiSpeaker {
     }
     /// Extra time for Wi‑Fi hiccups, on top of what an iPhone or iPad reports it needs.
     static let wifiMarginMs = 70.0
-    /// The most an iPhone's or iPad's report of the time its sound takes to arrive counts for.
-    static let maxPageNeedMs = 1000.0
+    /// The most an iPhone's or iPad's report of the time its sound takes to arrive counts for. One that
+    /// needs more is struggling (it normally needs well under 100 ms): it isn't waited for, it breaks up, and
+    /// `WiFiGuard` pauses it until it can keep up again. Before, it could hold every device a second late.
+    static let maxPageNeedMs = 250.0
 
     let server = StreamServer.shared
     let engine = PlaybackEngine()
@@ -214,6 +222,8 @@ final class MultiSpeaker {
     private var lipSyncClockFailed = false
     /// When `maintain` may try starting again after a failed start (host ms).
     private var retryStartAtMs = 0.0
+    /// The Bluetooth speakers connected at the last check (see `maintain`).
+    private var bluetoothSpeakers: Set<String>?
 
     // MARK: - On and off
 
@@ -294,6 +304,7 @@ final class MultiSpeaker {
     }
 
     private func startEngine() -> String? {
+        bluetoothSpeakers = nil  // speakers start afresh anyway
         // macOS's System Audio Recording permission: asked first, and the capture starts once it's
         // answered, instead of macOS's own question at the start freezing the panel meanwhile.
         switch AudioCapturePermission.status {
@@ -719,6 +730,7 @@ final class MultiSpeaker {
         if masterUID == LipSyncOutput.deviceUID, masterDb.isFinite, abs((Settings.lipSyncMasterDb ?? -999) - masterDb) > 0.05 {
             Settings.lipSyncMasterDb = masterDb
         }
+        let muted = Settings.muted
         for (uid, output) in engine.outputs {
             var value = level(of: uid)
             if uid == keysUID {
@@ -729,6 +741,7 @@ final class MultiSpeaker {
             } else {
                 output.gain = TestOptions.muted ? 0 : Self.gain(db: Self.db(forLevel: value) + masterDb)
             }
+            if muted.contains(uid) { output.gain = 0 }
         }
         pushPageSettings()
     }
@@ -793,18 +806,15 @@ final class MultiSpeaker {
 
     private func updateDelayLocked(fromScratch: Bool = false) {
         // A page plays at (shared delay - its hidden delay), and needs that to be more than the time its
-        // chunks take to arrive (which it reports) plus a margin for Wi‑Fi hiccups.
-        let ticked = Set(Settings.tickedPages)
-        let pages = server.speakers.filter { ticked.contains($0.id) }
-        let pagesNeed = pages.map { page in
+        // chunks take to arrive (which it reports) plus a margin for Wi‑Fi hiccups. A paused one needs nothing.
+        let pagesNeed = playingPages().map { page in
             Self.pageNeedMs(page.stats) + Self.wifiMarginMs + pageHiddenMs(page.id)
         }.max()
         engine.updateDelay(pagesNeedMs: pagesNeed ?? 0, fromScratch: fromScratch)
     }
 
-    /// What an iPhone or iPad needs for its sound to arrive, from its latest report (ms). Capped: a device
-    /// that needs more than a second can't keep up anyway (`WiFiGuard` sees it as strained and pauses it if
-    /// it keeps breaking up), and it mustn't hold everyone else back. A device that hasn't reported yet,
+    /// What an iPhone or iPad needs for its sound to arrive, from its latest report (ms). Capped (see
+    /// `maxPageNeedMs`): a struggling device mustn't hold everyone else back. A device that hasn't reported yet,
     /// isn't playing or has stopped reporting (Safari slows the timers of a page that isn't on screen)
     /// counts as needing a typical 130 ms: its last report could be from a bad moment, and following it
     /// held every device a second late until that device reported again.
@@ -992,19 +1002,17 @@ final class MultiSpeaker {
         let ticked = Set(Settings.tickedPages)
         let known = PairedPages.ids.union(ticked).union(server.speakers.map(\.id))
         let masterDb = master.db
+        let muted = Settings.muted
         var configs: [String: StreamServer.PageConfig] = [:]
         for id in known {
-            let state: String
-            if ticked.contains(id) && wifi.isPaused(id) { state = active ? "full" : "paused" }
-            else if ticked.contains(id) { state = active ? "on" : "paused" }
-            else if waitingForRoom.contains(id) { state = "full" }
-            else { state = "off" }
+            let (state, reason) = Self.pageState(ticked: ticked.contains(id), pause: wifi.pauseReason(id),
+                                                 waiting: waitingForRoom.contains(id), active: active)
             let delay = max(60, engine.delayMs - pageHiddenMs(id))
             let trim = Self.db(forLevel: level(of: id))
-            let volume = isListening || TestOptions.muted ? 0 : Double(Self.gain(db: trim + masterDb))
+            let volume = isListening || TestOptions.muted || muted.contains(id) ? 0 : Double(Self.gain(db: trim + masterDb))
             // Resting: it shows as on, but gets no sound (and its page goes quiet on the Wi‑Fi).
             configs[id] = StreamServer.PageConfig(delayMs: delay, enabled: state == "on" && isPlaying, state: state,
-                                                  volume: volume.isFinite ? volume : 0)
+                                                  volume: volume.isFinite ? volume : 0, reason: reason, muted: muted.contains(id))
         }
         // Feeds for the sample rates of the pages that play.
         let rates = isPlaying ? Set(server.speakers.filter { configs[$0.id]?.enabled == true }.map(\.rate)) : []
@@ -1013,10 +1021,41 @@ final class MultiSpeaker {
             feeds.setRates(rates)
         }
         let signature = configs.sorted { $0.key < $1.key }
-            .map { String(format: "%@:%@:%.0f:%.3f", $0.key, $0.value.state, $0.value.delayMs, $0.value.volume) }.joined(separator: ",")
+            .map { String(format: "%@:%@:%@:%.0f:%.3f:%d", $0.key, $0.value.state, $0.value.reason, $0.value.delayMs, $0.value.volume,
+                          $0.value.muted ? 1 : 0) }.joined(separator: ",")
         guard signature != sentPageConfig else { return }
         sentPageConfig = signature
         server.update(configs: configs, fallback: StreamServer.PageConfig(delayMs: engine.delayMs, enabled: false, state: "off"))
+    }
+
+    /// What a page is told: "on", "off", "paused" (Multi-Speaker is off), or "full" when it can't play now,
+    /// with why, so the Mac and the device can say what would help: "room" (it waits for room on the Wi‑Fi)
+    /// or why `WiFiGuard` paused it ("background", "wifi", "slow").
+    static func pageState(ticked: Bool, pause: WiFiGuard.PauseReason?, waiting: Bool, active: Bool) -> (state: String, reason: String) {
+        if ticked, let pause { return active ? ("full", pause.rawValue) : ("paused", "") }
+        if ticked { return (active ? "on" : "paused", "") }
+        if waiting { return ("full", "room") }
+        return ("off", "")
+    }
+
+    /// Mutes or unmutes a speaker, iPhone or iPad. A muted device keeps playing in time, silently, so it's
+    /// back the moment it's unmuted; Sync and Surround leave it out (it stays silent).
+    func setMuted(_ id: String, _ on: Bool) {
+        var muted = Settings.muted
+        if on { muted.insert(id) } else { muted.remove(id) }
+        Settings.muted = muted
+        applyGains()
+        pushPageSettings()
+    }
+
+    func isMuted(_ id: String) -> Bool { Settings.muted.contains(id) }
+
+    /// The Bluetooth speakers playing now, when there's more than one: they share the Mac's Bluetooth, and
+    /// macOS then keeps changing their delay (a JBL's, 60 to 130 times a minute next to AirPods), which can
+    /// make them crackle and drift out of time.
+    func bluetoothSharing() -> Set<String> {
+        let bluetooth = Set(Audio.outputDevices().filter(\.isBluetooth).map(\.uid)).intersection(engine.outputs.keys)
+        return bluetooth.count > 1 ? bluetooth : []
     }
 
     /// A paired iPhone or iPad pressed Play (explicit) or has just been started: it starts playing, turning
@@ -1034,6 +1073,7 @@ final class MultiSpeaker {
     func forgetPage(_ id: String) {
         PairedPages.forget(id)
         Settings.tickedPages = Settings.tickedPages.filter { $0 != id }
+        Settings.muted.remove(id)
         waitingForRoom.remove(id)
         server.dropUnpaired()
         updateDelay()
@@ -1156,7 +1196,15 @@ final class MultiSpeaker {
             }
         } else {
             let hidden = speakerHiddenMs()
+            // Another Bluetooth speaker connected or left (AirPods out of their case, say): the ones that play
+            // on start their streams afresh. macOS can leave a Bluetooth speaker playing alongside another
+            // in a bad state: a JBL hissed over the music after AirPods came and went, until it reconnected.
+            let bluetooth = Set(Audio.outputDevices().filter(\.isBluetooth).map(\.uid))
+            let restart = bluetoothSpeakers.map { $0 == bluetooth ? [] : bluetooth.intersection($0).intersection(engine.outputs.keys) } ?? []
+            bluetoothSpeakers = bluetooth
+            if !restart.isEmpty { Log.note("a Bluetooth speaker came or went: \(restart.count) restarted") }
             lock.lock()
+            if !restart.isEmpty { engine.restart(restart, speakers: connectedSpeakers(), hiddenMs: hidden) }
             let started = engine.setSpeakers(connectedSpeakers(), hiddenMs: hidden)
             _ = engine.checkUnderruns()
             updateDelayLocked()
@@ -1188,7 +1236,9 @@ final class MultiSpeaker {
     private func guardWiFi() {
         guard isPlaying, !server.bulkTestRunning else { return }
         let playing = playingPages()
-        let actions = wifi.update(playing: playing, waiting: waitingForRoom.count, pageDelayMs: pageDelayMs)
+        let ticked = Set(Settings.tickedPages)
+        let pausedPages = server.speakers.filter { ticked.contains($0.id) && wifi.isPaused($0.id) }
+        let actions = wifi.update(playing: playing, pausedPages: pausedPages, waiting: waitingForRoom.count, pageDelayMs: pageDelayMs)
         if actions.changed {
             sentPageConfig = ""
             pushPageSettings()
@@ -1281,6 +1331,19 @@ final class MultiSpeaker {
             } else if let target = server.speakers.first(where: { $0.id == key || $0.name.localizedCaseInsensitiveContains(key) }) {
                 setLevel(target.id, value / 100)
                 reply(200, json(["ok": true, "name": target.name]))
+            } else {
+                reply(404, json(["error": "no speaker, iPhone or iPad matches"]))
+            }
+        case "/api/mute":
+            // From the command line: mute (on=1) or unmute (on=0) one speaker, iPhone or iPad.
+            guard let key = query["name"], !key.isEmpty else { return reply(400, json(["error": "usage: a name"])) }
+            let on = query["on"] != "0"
+            if let device = Audio.outputDevices().first(where: { $0.uid == key || $0.name.localizedCaseInsensitiveContains(key) }) {
+                setMuted(device.uid, on)
+                reply(200, json(["ok": true, "name": device.name, "muted": on]))
+            } else if let target = server.speakers.first(where: { $0.id == key || $0.name.localizedCaseInsensitiveContains(key) }) {
+                setMuted(target.id, on)
+                reply(200, json(["ok": true, "name": target.name, "muted": on]))
             } else {
                 reply(404, json(["error": "no speaker, iPhone or iPad matches"]))
             }

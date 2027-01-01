@@ -39,7 +39,8 @@
     <td>
       <h3>🔊 One switch, every speaker</h3>
       <p>Turn on <b>Multi-Speaker</b> and tick what should play: the Mac's speakers, a Bluetooth speaker,
-      a monitor or TV, iPhones and iPads. Each gets its own slider.</p>
+      a monitor or TV, iPhones and iPads. Each gets its own slider, and the speaker in front of it
+      mutes it.</p>
       <p>The volume keys keep working and turn everything up or down together, keeping the balance.
       A Bluetooth speaker's own buttons move its slider.</p>
     </td>
@@ -213,7 +214,15 @@ driver (your Mac asks for its password), Dock icon, login item, settings and per
 
 Click SoundMaxxing in the Dock, or its icon in the menu bar ([where it is](#features)): its panel
 opens under the menu bar icon. Turn on **Multi-Speaker** and tick the speakers you want. Each one has
-its own volume slider. If they ever sound out of step, click **Sync**.
+its own volume slider; click the speaker in front of a slider to mute that device or bring it back at
+the same volume, as in YouTube. A muted device keeps playing in time, silently. If they ever sound out
+of step, click **Sync**.
+
+When a device can't play well, a line under it in the panel says why and what helps: "Paused: it's in
+the background. Open SoundMaxxing on it to play.", "Paused: its Wi‑Fi is too weak. Move it closer to
+the router.", "Not connected. Open SoundMaxxing on it." or, with two Bluetooth speakers, that they can
+crackle. A device playing in its browser shows the same under its button, and a shorter line on its
+lock screen.
 
 macOS asks for permissions the first time:
 
@@ -257,11 +266,12 @@ sent unless you choose **Send Report**. The log stays on your Mac, in
    closes.
 3. Tap the play button on the page.
 
-Each code pairs one device, while its window is open. **Copy Link** makes a link that works for 10
-minutes instead, to send to a device.
+Each code pairs one device, while its window is open. Another Mac can't scan it well, so **AirDrop**
+sends it the link (it opens in Safari there), and **Copy Link** copies it; either link works for 10
+minutes. Any device with a browser can play this way; each gets a short name ("iPad 1", "Mac 1").
 
 The page has one button: play or stop. It keeps playing with the screen locked and shows Play and
-Stop on the lock screen. Each device gets a short name ("iPad 1", "iPhone 2"). To rename one, click
+Stop on the lock screen. To rename a device, click
 its name in the panel, type, then press Return or click anywhere else; Escape leaves it as it was.
 To remove one, hover over it and click ⓧ. A device's round icon is its switch: click it to turn the
 device on or off; it's blue while it's on.
@@ -284,6 +294,7 @@ soundmaxxing on              # or: off
 soundmaxxing status          # each speaker's timing and volume
 soundmaxxing sync            # line up every device from what it reports (no microphone)
 soundmaxxing connect "JBL Flip 6"
+soundmaxxing mute JBL        # silence one device (it stays in time); then: unmute JBL
 soundmaxxing pages           # iPhones and iPads with the page open
 soundmaxxing url             # a link that pairs an iPhone or iPad (once, within 10 minutes)
 soundmaxxing tick-page iPhone
@@ -388,8 +399,12 @@ soundmaxxing uninstall       # remove everything
 - **A busy network:** new devices wait while any playing one shows strain. A device that keeps
   breaking up even with lighter sound is paused (its icon turns orange) and resumes on its own after
   30 seconds of calm, longer if it breaks up again. That device usually has the weakest signal, and
-  a weak signal takes the most airtime, so pausing it frees the most room for everyone. None of this
-  is shown as text in the panel.
+  a weak signal takes the most airtime, so pausing it frees the most room for everyone.
+- **A device that falls behind by itself:** nobody waits for it. What a device reports it needs counts
+  only up to 250 ms (they need about 65 ms), so one that needs more breaks up; it's paused after three
+  checks (6 seconds), since lighter sound can't help it, and tries again later. Its page tells the Mac
+  whether it's in front, so one paused in the background plays again as soon as it's opened. The Mac
+  and the device both say why (see [Use](#use)).
 - **Volume:** the volume keys turn every speaker down by the same number of dB, so a balance holds at
   any volume and they all reach silence together. A speaker whose own volume macOS can set (a
   Bluetooth speaker) uses it for its slider: the balance is set in the speaker itself, at full digital
@@ -521,7 +536,12 @@ On an older router, 2.4 GHz or a weak signal, expect a lower limit: the test abo
   hundred ms with a Bluetooth speaker). An app that ignores an output's latency (rare) stays ahead
   even with it.
 - iPhones and iPads: a phone call, Siri or another app's sound pauses the page; it resumes on its own
-  when iOS allows, otherwise its button shows Resume.
+  when iOS allows, otherwise its button shows Resume. With Safari in the background, iOS can hold the
+  page back by a second or more; it's paused until it's opened again.
+- Two Bluetooth speakers on one Mac share its Bluetooth, and macOS then keeps changing their delay: with
+  AirPods connected, a JBL's changed 60 to 130 times a minute, and it hissed until it reconnected. The
+  panel says so; for clean sound, connect one to another device that plays SoundMaxxing. When a
+  Bluetooth speaker comes or goes, the others start their streams afresh.
 - The sound sent to iPhones and iPads isn't encrypted (that would need a certificate on each device).
   Pairing keeps other devices from playing your Mac's sound, but someone recording the Wi‑Fi could
   hear what a paired device plays.
@@ -733,12 +753,39 @@ Updated with every change.
   found it 108 ms late, which put it back within 1 ms of its own report. Now the Sync button says
   "couldn't time it, left as it was" for such a device. Checked with those readings and the good ones
   (8 checks).
+- The volume keys and the panel's volume for all speakers work while AirPods are the Mac's output.
+  AirPods report 0 dB at any volume, so SoundMaxxing turned nothing else down. A reading still at
+  0 dB below 90% volume now counts as none, and the volume's position is used instead.
+- Nobody waits for a device that falls behind. What a device reports it needs counts up to 250 ms
+  (before: 1 s), so an iPhone that Safari held back in the background no longer puts every device
+  1.1 s late. It's paused after 6 seconds of breaking up (before: 12), and plays again once its page
+  is opened, or after its pause. The Mac shows why under the device (in the background, a weak Wi‑Fi,
+  fell behind, waiting for room, not connected, its sound paused) and what helps, and the device shows
+  the same under its button and on its lock screen. Checked in the server code (10 checks for pausing
+  and resuming) and on the real page in Chrome (7).
+- Mute, for every device and for all speakers: the speaker in front of each slider shows its volume
+  and mutes it, as in YouTube. The volume stays, and moving the slider unmutes. A muted device keeps
+  playing in time, silently, so it's back at once; Sync and Surround leave it out. Also
+  `soundmaxxing mute` and `unmute`.
+- Two Bluetooth speakers at once: the panel says they can crackle and what helps. Found with AirPods
+  and a JBL: while both played, macOS changed the JBL's delay 60 to 130 times a minute (never before),
+  and the JBL hissed until it reconnected, though its link was strong (−35 to −44 dBm, about 8%
+  resends) and it got its sound on time. When a Bluetooth speaker comes or goes, the ones playing now
+  start their streams afresh.
+- The **+** row: only the plus adds a device (the rest of the row did too). Its card says "Scan with
+  your device", and for a Mac, which can't scan it well, **AirDrop** sends the link; **Copy Link**
+  still copies it. Macs get names like "Mac 1".
+- Measured with four speakers (the MacBook's, a monitor, AirPods and a JBL) plus an iPad and an
+  iPhone: SoundMaxxing used 11–12% of one core, about 2 wake-ups a second, 51 MB and 1.2 Mbit/s of
+  Wi‑Fi; macOS's sound service used 31%. The iPad and iPhone got their sound in 65–68 ms, with none
+  late.
 
 **Next**
 
 - Check that the router honours the priority mark (a test with the iPad in a far room).
-- An iPhone or iPad that Safari holds back in the background raises every device's delay, up to
-  1.1 s, and still skips. Decide whether everyone should wait for it.
+- Play AirPods through an iPhone: its page reports their delay, so they should stay in time.
+- Try an Android phone in Chrome.
+- Retake the panel pictures: they show two speakers per slider.
 
 ## License
 

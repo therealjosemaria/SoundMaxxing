@@ -154,12 +154,15 @@ extension MultiSpeaker {
         }
     }
 
-    /// Devices playing right now, the Mac's own speakers first (they're the steadiest reference).
+    /// Devices playing right now, the Mac's own speakers first (they're the steadiest reference). Muted ones
+    /// stay silent: no test sounds on them.
     fileprivate func playingTargets() -> [Target] {
-        let ticked = Set(Settings.tickedPages)
-        let speakers = engine.outputs.sorted { a, b in (a.key == "BuiltInSpeakerDevice" ? 0 : 1, a.key) < (b.key == "BuiltInSpeakerDevice" ? 0 : 1, b.key) }
+        let ticked = Set(Settings.tickedPages), muted = Settings.muted
+        let speakers = engine.outputs.filter { !muted.contains($0.key) }
+            .sorted { a, b in (a.key == "BuiltInSpeakerDevice" ? 0 : 1, a.key) < (b.key == "BuiltInSpeakerDevice" ? 0 : 1, b.key) }
             .map { Target.speaker($0.key, $0.value) }
-        let pages = server.speakers.filter { ticked.contains($0.id) && ($0.stats["soundRunning"] ?? 0) > 0 && ($0.stats["ageMs"] ?? 1e9) < 6000 }
+        let pages = server.speakers.filter { ticked.contains($0.id) && !muted.contains($0.id) && !wifi.isPaused($0.id)
+            && ($0.stats["soundRunning"] ?? 0) > 0 && ($0.stats["ageMs"] ?? 1e9) < 6000 }
             .map { Target.page($0) }
         return speakers + pages
     }

@@ -177,9 +177,11 @@ enum Audio {
         return MultiSpeaker.gain(forLevel: Double(scalar))
     }
 
-    /// The device's current volume in dB on its own curve: -inf when muted, nil without a volume control.
+    /// The device's volume in dB on its own scale (−inf when muted), or nil when macOS can't say: no volume
+    /// control, or a dB that doesn't follow the volume. AirPods report 0 dB at any volume (and a JBL did after
+    /// reconnecting), which made the volume keys do nothing to the other speakers.
     static func currentDecibels(of device: AudioObjectID) -> Double? {
-        guard volume(of: device) != nil else { return nil }
+        guard let scalar = volume(of: device) else { return nil }
         if value(device, kAudioDevicePropertyMute, scope: kAudioDevicePropertyScopeOutput, or: UInt32(0)) != 0 { return -.infinity }
         for element in [kAudioObjectPropertyElementMain, 1] {
             var addr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyVolumeDecibels,
@@ -187,7 +189,10 @@ enum Audio {
             guard AudioObjectHasProperty(device, &addr) else { continue }
             var decibels = Float32(0)
             var size = UInt32(MemoryLayout<Float32>.size)
-            if AudioObjectGetPropertyData(device, &addr, 0, nil, &size, &decibels) == noErr { return Double(decibels) }
+            guard AudioObjectGetPropertyData(device, &addr, 0, nil, &size, &decibels) == noErr, decibels.isFinite else { continue }
+            // Still at full volume below 90%: not a real reading.
+            if scalar <= 0.9 && decibels > -0.5 { return nil }
+            return Double(decibels)
         }
         return nil
     }

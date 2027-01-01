@@ -80,6 +80,10 @@ final class AppModel: ObservableObject {
         /// iOS paused its sound (a call, Siri): shown in orange.
         let interrupted: Bool
         let paired: PairedSpeaker?
+        /// A line under it when something keeps it from playing well, saying what helps.
+        var status: String? = nil
+        /// Muted in the panel (it plays on in time, silently).
+        var muted = false
     }
 
     enum Action { case sync, surround }
@@ -90,6 +94,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var pages: [DeviceRow] = []
     @Published private(set) var levels: [String: Double] = [:]
     @Published private(set) var masterVolume: Double?
+    /// The volume keys' output is muted (its own mute, as with the mute key).
+    @Published private(set) var masterMuted = false
     @Published private(set) var problem: String?
     @Published private(set) var openAtLogin = false
     @Published private(set) var askBeforeMicrophone = Settings.askBeforeMicrophone
@@ -226,8 +232,12 @@ final class AppModel: ObservableObject {
     private func volumeChanged() {
         engine.async {
             let volume = Audio.volume(of: Audio.defaultOutput).map(Double.init)
+            let muted = Audio.isMuted(Audio.defaultOutput)
             self.engine.applyGainsNow()
-            DispatchQueue.main.async { self.masterVolume = volume }
+            DispatchQueue.main.async {
+                self.masterVolume = volume
+                self.masterMuted = muted
+            }
         }
     }
 
@@ -291,6 +301,7 @@ final class AppModel: ObservableObject {
         var pages: [DeviceRow] = []
         var levels: [String: Double] = [:]
         var masterVolume: Double?
+        var masterMuted = false
         var active = false
         var listening = false
         var pageLimit = WiFiGuard.startingLimit
@@ -340,9 +351,12 @@ final class AppModel: ObservableObject {
         var state = PanelState()
         let ticked = Set(Settings.selected)
         let devices = Audio.outputDevices()
+        let muted = Settings.muted
+        let sharing = engine.bluetoothSharing()
         var rows = devices.map { device in
             DeviceRow(id: device.uid, name: device.name, symbol: Self.symbol(for: device), ticked: ticked.contains(device.uid),
-                      available: true, isPage: false, interrupted: false, paired: nil)
+                      available: true, isPage: false, interrupted: false, paired: nil,
+                      status: sharing.contains(device.uid) ? Self.bluetoothSharingText : nil, muted: muted.contains(device.uid))
         }
         let connected = Set(devices.map(\.uid))
         for paired in (Bluetooth.allowed ? Bluetooth.disconnectedSpeakers() : []) where !connected.contains(paired.outputUID) {
@@ -356,18 +370,26 @@ final class AppModel: ObservableObject {
         // A device that wants to play but has to wait for room on the Wi‑Fi, or is paused because its Wi‑Fi
         // can't keep up, shows ticked with an orange icon, like one paused by iOS.
         var pageRows = open.map { page in
-            let waiting = engine.isWaitingForRoom(page.id) || engine.wifi.isPaused(page.id)
+            let reason = engine.wifi.pauseReason(page.id)
+            let room = engine.isWaitingForRoom(page.id)
+            let waiting = room || reason != nil
+            // Its sound stopped on the device itself (iOS paused it for a call or Siri, or it needs a tap).
+            let soundPaused = tickedPages.contains(page.id) && engine.isPlaying && page.stats["soundRunning"] == 0
+                && (page.stats["ageMs"] ?? .infinity) < MultiSpeaker.staleReportMs
+            let status = reason.map(Self.pausedText) ?? (room ? "Waiting for room on the Wi‑Fi." : soundPaused ? "Its sound is paused. Tap Resume on it." : nil)
             return DeviceRow(id: page.id, name: page.name, symbol: Self.pageSymbol(page.kind), ticked: tickedPages.contains(page.id) || waiting,
-                             available: true, isPage: true, interrupted: page.stats["soundRunning"] == 0 || waiting, paired: nil)
+                             available: true, isPage: true, interrupted: page.stats["soundRunning"] == 0 || waiting, paired: nil,
+                             status: status, muted: muted.contains(page.id))
         }
         for id in Settings.tickedPages where !open.contains(where: { $0.id == id }) {
             let name = engine.pageName(id)
             pageRows.append(DeviceRow(id: id, name: name, symbol: Self.pageSymbol(name), ticked: true, available: false,
-                                      isPage: true, interrupted: false, paired: nil))
+                                      isPage: true, interrupted: false, paired: nil, status: "Not connected. Open SoundMaxxing on it."))
         }
         state.pages = pageRows
         state.levels = Dictionary(uniqueKeysWithValues: (rows + pageRows).map { ($0.id, engine.level(of: $0.id)) })
         state.masterVolume = Audio.volume(of: Audio.defaultOutput).map(Double.init)
+        state.masterMuted = Audio.isMuted(Audio.defaultOutput)
         state.active = engine.isActive
         state.listening = engine.isListening
         state.pageLimit = engine.pageLimit
@@ -383,6 +405,7 @@ final class AppModel: ObservableObject {
         pages = state.pages
         levels = state.levels
         masterVolume = state.masterVolume
+        masterMuted = state.masterMuted
         active = state.active
         listening = state.listening
         pageLimit = state.pageLimit
@@ -447,15 +470,52 @@ final class AppModel: ObservableObject {
     }
 
     func setLevel(_ id: String, _ value: Double) {
+        // Moving a muted device's slider brings it back, as in a media player.
+        if (speakers + pages).first(where: { $0.id == id })?.muted == true { setMuted(id, false) }
         engine.async { self.engine.setLevel(id, value) }
         levels[id] = value
     }
 
+    /// The speaker icon left of a device's slider: mutes it or brings it back at the same volume.
+    func toggleMute(_ row: DeviceRow) {
+        setMuted(row.id, !((speakers + pages).first { $0.id == row.id }?.muted ?? row.muted))
+    }
+
+    private func setMuted(_ id: String, _ on: Bool) {
+        if let index = speakers.firstIndex(where: { $0.id == id }) { speakers[index].muted = on }
+        if let index = pages.firstIndex(where: { $0.id == id }) { pages[index].muted = on }
+        engine.async { self.engine.setMuted(id, on) }
+    }
+
     /// Same as the volume keys: changes every speaker together, keeping their balance.
     func setMasterVolume(_ value: Double) {
+        if masterMuted { toggleMasterMute() }
         engine.async { Audio.setVolume(of: Audio.defaultOutput, to: Float(value)) }
         masterVolume = value
     }
+
+    /// The speaker icon left of the volume for all speakers: the same as the mute key.
+    func toggleMasterMute() {
+        let on = !masterMuted
+        masterMuted = on
+        engine.async {
+            Audio.setMute(Audio.defaultOutput, on)
+            self.engine.applyGainsNow()
+        }
+    }
+
+    /// The line under a device paused because it couldn't keep up, saying why and what helps.
+    static func pausedText(_ reason: WiFiGuard.PauseReason) -> String {
+        switch reason {
+        case .background: return "Paused: it's in the background. Open SoundMaxxing on it to play."
+        case .wifi: return "Paused: its Wi‑Fi is too weak. Move it closer to the router."
+        case .slow: return "Paused: it fell behind. It tries again by itself."
+        }
+    }
+
+    /// Under each Bluetooth speaker while two or more play (see `MultiSpeaker.bluetoothSharing`).
+    static let bluetoothSharingText = "Two Bluetooth speakers at once can crackle. For clean sound, connect one to another device that plays SoundMaxxing."
+
 
     func setOpenAtLogin(_ on: Bool) {
         do {
@@ -560,17 +620,28 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// The + question: a QR code that pairs one iPhone or iPad (see `Pairing`). It closes by itself once the
-    /// device has paired. Copy Link keeps the link working for 10 minutes, to send it to the device.
+    /// The + question: a QR code that pairs one device (see `Pairing`). It closes by itself once the device
+    /// has paired. Another Mac can't scan it well with its camera, so the link can also go by AirDrop (it
+    /// opens in the other device's browser) or be copied; either keeps it working for 10 minutes.
     func addPage() {
         let code = StreamServer.shared.startPairing()
         let link = StreamServer.pageURL + "/#pair=" + code
-        ask("Scan with your iPhone or iPad", buttons: ["Done", "Copy Link"], picture: Self.qrCode(for: link), tag: code) { choice in
-            if choice == 1 {
+        let url = URL(string: link)
+        let airDrop = NSSharingService(named: .sendViaAirDrop)
+        let canAirDrop = url.map { airDrop?.canPerform(withItems: [$0]) == true } ?? false
+        let buttons = ["Done", "Copy Link"] + (canAirDrop ? ["AirDrop"] : [])
+        ask("Scan with your device", "For a Mac, send the link instead.", buttons: buttons,
+            picture: Self.qrCode(for: link), tag: code) { choice in
+            switch choice {
+            case 1:
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(link, forType: .string)
+            case 2:
+                if let url { airDrop?.perform(withItems: [url]) }
+            default:
+                break
             }
-            StreamServer.shared.endPairing(code, keepForSeconds: choice == 1 ? 600 : 0)
+            StreamServer.shared.endPairing(code, keepForSeconds: choice == 1 || choice == 2 ? 600 : 0)
         }
     }
 
@@ -735,6 +806,7 @@ final class AppModel: ObservableObject {
     private static func pageSymbol(_ kindOrName: String) -> String {
         if kindOrName.localizedCaseInsensitiveContains("ipad") { return "ipad" }
         if kindOrName.localizedCaseInsensitiveContains("iphone") || kindOrName.localizedCaseInsensitiveContains("android") { return "iphone" }
+        if kindOrName.localizedCaseInsensitiveContains("mac") { return "laptopcomputer" }
         return "macbook.and.iphone"
     }
 
@@ -771,7 +843,8 @@ struct PanelView: View {
             .padding(.bottom, 8)
 
             if let volume = model.masterVolume {
-                VolumeSlider(value: Binding(get: { volume }, set: { model.setMasterVolume($0) }), large: true)
+                VolumeSlider(value: Binding(get: { volume }, set: { model.setMasterVolume($0) }), large: true,
+                             muted: model.masterMuted, onMute: model.toggleMasterMute)
                     .padding(.horizontal, 14)
                     .padding(.bottom, 10)
                     .help("All speakers")
@@ -847,7 +920,7 @@ struct PanelView: View {
         }
         .frame(width: 320)
         // Its own height, or more if a question's card needs it.
-        .frame(minHeight: model.question == nil ? nil : model.question?.picture == nil ? 260 : 440)
+        .frame(minHeight: model.question == nil ? nil : model.question?.picture == nil ? 260 : 500)
         .fixedSize(horizontal: false, vertical: true)
         .overlay {
             if let question = model.question {
@@ -866,10 +939,11 @@ struct PanelView: View {
         let busy = model.connecting == row.id
         return DeviceRowView(symbol: row.symbol, name: row.name, ticked: row.ticked, available: row.available,
                              lit: model.active && row.ticked && row.available, interrupted: row.interrupted, busy: busy,
-                             action: { model.toggle(row) }, rename: row.isPage ? { model.rename(row.id, $0) } : nil,
+                             status: row.status, action: { model.toggle(row) }, rename: row.isPage ? { model.rename(row.id, $0) } : nil,
                              remove: row.isPage ? { model.removePage(row) } : nil) {
             if row.ticked && row.available {
-                VolumeSlider(value: Binding(get: { model.levels[row.id] ?? 1 }, set: { model.setLevel(row.id, $0) }), large: false)
+                VolumeSlider(value: Binding(get: { model.levels[row.id] ?? 1 }, set: { model.setLevel(row.id, $0) }), large: false,
+                             muted: row.muted, onMute: { model.toggleMute(row) })
             }
         }
     }
@@ -947,6 +1021,8 @@ private struct DeviceRowView<Extra: View>: View {
     let lit: Bool
     let interrupted: Bool
     let busy: Bool
+    /// A line under the name when something keeps it from playing well.
+    let status: String?
     let action: () -> Void
     let rename: ((String) -> Void)?
     let remove: (() -> Void)?
@@ -1015,6 +1091,13 @@ private struct DeviceRowView<Extra: View>: View {
             .accessibilityLabel("\(name), \(ticked ? "on" : "off")")
             .accessibilityAction(named: "Rename") { if rename != nil { startEditing() } }
             .accessibilityAction(named: "Remove") { remove?() }
+            if let status {
+                Text(status)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 36)
+            }
             extra().padding(.leading, 36)
         }
         .padding(.horizontal, 8)
@@ -1085,8 +1168,6 @@ private final class ClickAway {
     deinit { stop() }
 }
 
-/// Adds an iPhone or iPad: a plus in the same place as the devices' icons. The question mark on the
-/// right shows how many can play at once on this network.
 /// The options, laid out like a menu: a row per option and a checkmark for the ones that are on. Choosing
 /// one closes it, as a menu would. Timing is automatic (the command line can still shift a device by hand).
 private struct OptionsView: View {
@@ -1152,28 +1233,31 @@ private struct OptionRow: View {
     }
 }
 
+/// Adds an iPhone or iPad: a plus in the same place as the devices' icons. Only the plus adds one; the
+/// question mark on the right shows how many can play at once on this network.
 private struct AddRow: View {
     let action: () -> Void
     let limit: Int
-    @State private var hovering = false
+    @State private var hoveringPlus = false
     @State private var showingLimit = false
 
     var body: some View {
         HStack(spacing: 10) {
             Button(action: action) {
-                HStack(spacing: 10) {
-                    ZStack {
-                        Circle().strokeBorder(Color.primary.opacity(0.25), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
-                        Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                    }
-                    .frame(width: 26, height: 26)
-                    Spacer()
+                ZStack {
+                    Circle().fill(Color.primary.opacity(hoveringPlus ? 0.1 : 0))
+                    Circle().strokeBorder(Color.primary.opacity(hoveringPlus ? 0.4 : 0.25), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                    Image(systemName: "plus").font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(hoveringPlus ? Color.primary : Color.secondary)
                 }
-                .contentShape(Rectangle())
+                .frame(width: 26, height: 26)
+                .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .help("Add iPhone or iPad")
-            .accessibilityLabel("Add iPhone or iPad")
+            .onHover { hoveringPlus = $0 }
+            .help("Add a device")
+            .accessibilityLabel("Add a device")
+            Spacer()
             Button { showingLimit.toggle() } label: {
                 Image(systemName: "questionmark.circle").font(.system(size: 13)).foregroundStyle(.secondary)
             }
@@ -1187,23 +1271,47 @@ private struct AddRow: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
-        .background(RoundedRectangle(cornerRadius: 7).fill(hovering ? Color.primary.opacity(0.07) : .clear))
         .padding(.horizontal, 6)
-        .onHover { hovering = $0 }
     }
 }
 
+/// A volume slider with one speaker before it, as in YouTube and Spotify: the speaker shows the volume (more
+/// waves, louder) and is the mute button. It shows a slash while muted, and unmuting (or moving the slider)
+/// brings back the same volume.
 private struct VolumeSlider: View {
     @Binding var value: Double
     let large: Bool
+    var muted = false
+    var onMute: (() -> Void)? = nil
+    @State private var hoveringMute = false
 
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "speaker.fill").font(.system(size: large ? 11 : 9)).foregroundStyle(.secondary)
+        let size: CGFloat = large ? 11 : 9
+        HStack(spacing: 5) {
+            Button { onMute?() } label: {
+                Image(systemName: Self.symbol(value: value, muted: muted))
+                    .font(.system(size: size))
+                    .foregroundStyle(muted || hoveringMute ? Color.primary : Color.secondary)
+                    // As wide as the loudest speaker, so the slider stays put as the waves change.
+                    .frame(width: size * 2, height: size + 7, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(onMute == nil)
+            .onHover { hoveringMute = $0 }
+            .help(muted ? "Unmute" : "Mute")
+            .accessibilityLabel(muted ? "Unmute" : "Mute")
             Slider(value: $value, in: 0...1).controlSize(large ? .small : .mini)
-            Image(systemName: "speaker.wave.3.fill").font(.system(size: large ? 11 : 9)).foregroundStyle(.secondary)
+                .opacity(muted ? 0.45 : 1)
+                .accessibilityLabel(large ? "Volume, all speakers" : "Volume")
         }
-        .accessibilityLabel(large ? "Volume, all speakers" : "Volume")
+    }
+
+    /// The speaker for a volume: a slash while muted, otherwise one to three waves.
+    static func symbol(value: Double, muted: Bool) -> String {
+        if muted { return "speaker.slash.fill" }
+        if value <= 0.001 { return "speaker.fill" }
+        return value < 0.34 ? "speaker.wave.1.fill" : value < 0.67 ? "speaker.wave.2.fill" : "speaker.wave.3.fill"
     }
 }
 

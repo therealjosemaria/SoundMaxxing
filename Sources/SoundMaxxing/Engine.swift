@@ -682,9 +682,16 @@ final class PlaybackEngine {
     /// Sync All Speakers: starts every speaker's stream afresh, clearing whatever a speaker built up
     /// (such as a Bluetooth speaker's buffer after a dropout). The capture keeps running.
     func restartSpeakers(_ speakers: [String], hiddenMs: [String: Double]) {
-        for output in outputs.values { output.stop() }
-        outputs = [:]
-        lastUnderruns = [:]
+        restart(Set(outputs.keys), speakers: speakers, hiddenMs: hiddenMs)
+    }
+
+    /// Starts these speakers' streams afresh (see `restartSpeakers`); the others play on.
+    func restart(_ uids: Set<String>, speakers: [String], hiddenMs: [String: Double]) {
+        for uid in uids {
+            outputs[uid]?.stop()
+            outputs[uid] = nil
+            lastUnderruns[uid] = nil
+        }
         setSpeakers(speakers, hiddenMs: hiddenMs)
     }
 
