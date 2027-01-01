@@ -524,7 +524,8 @@ final class AppModel: ObservableObject {
                 self.working = nil
                 switch result {
                 case .success(let lines):
-                    let unheard = lines.filter { $0.hasSuffix("couldn't hear it") }
+                    // A device that couldn't be heard or timed shows on the button, with the details.
+                    let unheard = lines.filter { $0.contains(": couldn't") }
                     self.show(action, unheard.isEmpty ? .done : .partly(lines.joined(separator: "\n")))
                 case .failure(let error):
                     self.show(action, .partly(error.localizedDescription))

@@ -225,6 +225,14 @@ extension MultiSpeaker {
 
     // MARK: Timing
 
+    /// The earliest an iPhone's or iPad's sound can come out after the moment its browser says it hands
+    /// the sound over (ms): zero, less a margin for measuring error.
+    static let earliestPageMs = -20.0
+
+    /// Whether an iPhone or iPad, timed with `hiddenMs` and heard `lateMs` after the reference, could
+    /// really have played then: its whole delay after its browser's timestamps can't be below zero.
+    static func possiblePageReading(hiddenMs: Double, lateMs: Double) -> Bool { hiddenMs + lateMs >= earliestPageMs }
+
     /// Lines up devices with the microphone: each one, and one reference, plays a quiet click 250 ms
     /// apart; the microphone hears when each arrives, and each device is corrected by how far it was from
     /// the reference. `ids` limits it to those devices (nil: everything playing). About a second.
@@ -258,6 +266,13 @@ extension MultiSpeaker {
         for target in targets {
             guard let ms = found[target.id] else { lines.append("\(target.name): couldn't hear it"); continue }
             let late = ms - referenceMs  // > 0: heard late, so it needs feeding earlier
+            // An iPhone or iPad can't play before its browser hands its sound over, so a reading that says it
+            // did came while its clock reading was off: an iPhone that Safari held back in the background read
+            // 107 ms early, twice, and in time once it had caught up. Applying that put it 107 ms ahead.
+            if case .page = target, !Self.possiblePageReading(hiddenMs: hidden[target.id] ?? 0, lateMs: late) {
+                lines.append("\(target.name): couldn't time it, left as it was")
+                continue
+            }
             corrections[target.id] = late
             lines.append(String(format: "%@: %@", target.name, abs(late) < 2 ? "in time" : String(format: "moved %.0f ms %@", abs(late), late > 0 ? "earlier" : "later")))
         }

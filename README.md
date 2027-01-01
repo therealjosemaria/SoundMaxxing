@@ -720,15 +720,23 @@ Updated with every change.
   that isn't on screen, so its reports can pause; an iPhone's last report, from a moment its sound
   arrived a second late, kept every device 1.09 s late until it reported again. A report older than
   6 seconds now counts as a new device's typical 130 ms.
+- Sync leaves an iPhone or iPad as it was when its reading can't be right. A reading that says a
+  device played before its browser handed the sound over means its clock reading was off at that
+  moment. An iPhone with Safari in the background, in the first minutes after it started, read 107 ms
+  early (as it had once before), and Sync applied that: it put the iPhone 107 ms ahead. The next Sync
+  found it 108 ms late, which put it back within 1 ms of its own report. Now the Sync button says
+  "couldn't time it, left as it was" for such a device. Checked with those readings and the good ones
+  (8 checks).
 
 **Next**
 
 - Restarting macOS's sound service gives a Bluetooth speaker a new device number, so its measured
   timing is dropped: keep it while the Bluetooth link stays up.
-- The first microphone Sync found the iPad's own delay report 17.6 ms short. If iPads are steadily
-  short by about that much, correct it automatically.
+- Sync keeps finding the iPad's own delay report 17 ms short (17.6, 17.3 and 17.1 ms) and the iPhone's
+  right (1 ms). If other iPads are short by about that much, correct it automatically.
 - Check that the router honours the priority mark (a test with the iPad in a far room).
-- Test with an iPhone again.
+- An iPhone or iPad that Safari holds back in the background raises every device's delay, up to
+  1.1 s, and still skips. Decide whether everyone should wait for it.
 
 ## License
 
