@@ -467,8 +467,6 @@ final class AppModel: ObservableObject {
         askBeforeMicrophone = on
     }
 
-    func shift(_ id: String, by amount: Double) { engine.async { self.engine.shift(id, byMs: amount) } }
-    func resetTiming() { engine.async { self.engine.resetTiming() } }
 
     /// Sync: with the microphone (when allowed) every device is measured and lined up in about a second;
     /// without it, every device is re-timed from what it reports.
@@ -1053,62 +1051,31 @@ private final class ClickAway {
 
 /// Adds an iPhone or iPad: a plus in the same place as the devices' icons. The question mark on the
 /// right shows how many can play at once on this network.
-/// The options, laid out like a menu: a row per option, a checkmark for the ones that are on, and Fine-Tune
-/// Timing as a second page. Choosing one closes it, as a menu would.
+/// The options, laid out like a menu: a row per option and a checkmark for the ones that are on. Choosing
+/// one closes it, as a menu would. Timing is automatic (the command line can still shift a device by hand).
 private struct OptionsView: View {
     @ObservedObject var model: AppModel
     let close: () -> Void
-    @State private var timing = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if timing { timingPage } else { mainPage }
+            OptionRow(title: "Ask Before Using the Microphone", checked: model.askBeforeMicrophone) {
+                close(); model.setAskBeforeMicrophone(!model.askBeforeMicrophone)
+            }
+            OptionRow(title: "Open at Login", checked: model.openAtLogin) { close(); model.setOpenAtLogin(!model.openAtLogin) }
+            OptionRow(title: "Lip Sync for Video", checked: model.lipSyncOn) { close(); model.setLipSync(!model.lipSyncOn) }
+            Divider().padding(.horizontal, 8).padding(.vertical, 4)
+            OptionRow(title: "Uninstall SoundMaxxing…") { close(); model.uninstall() }
+            Text("Version \(Self.version)")
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+                .padding(.horizontal, 30).padding(.top, 4).padding(.bottom, 3)
+                .accessibilityLabel("SoundMaxxing version \(Self.version)")
         }
         .padding(5)
         .frame(width: 286)
     }
 
-    @ViewBuilder private var mainPage: some View {
-        OptionRow(title: "Fine-Tune Timing", more: true) { timing = true }
-        OptionRow(title: "Ask Before Using the Microphone", checked: model.askBeforeMicrophone) {
-            close(); model.setAskBeforeMicrophone(!model.askBeforeMicrophone)
-        }
-        OptionRow(title: "Open at Login", checked: model.openAtLogin) { close(); model.setOpenAtLogin(!model.openAtLogin) }
-        OptionRow(title: "Lip Sync for Video", checked: model.lipSyncOn) { close(); model.setLipSync(!model.lipSyncOn) }
-        Divider().padding(.horizontal, 8).padding(.vertical, 4)
-        OptionRow(title: "Uninstall SoundMaxxing…") { close(); model.uninstall() }
-        Text("Version \(Self.version)")
-            .font(.system(size: 11)).foregroundStyle(.secondary)
-            .padding(.horizontal, 30).padding(.top, 4).padding(.bottom, 3)
-            .accessibilityLabel("SoundMaxxing version \(Self.version)")
-    }
-
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
-
-    @ViewBuilder private var timingPage: some View {
-        OptionRow(title: "Fine-Tune Timing", back: true) { timing = false }
-        Text("Play a speaker earlier (−) or later (+), in ms.")
-            .font(.system(size: 11)).foregroundStyle(.secondary)
-            .padding(.horizontal, 10).padding(.bottom, 6)
-        let playing = (model.speakers + model.pages).filter { $0.ticked && $0.available }
-        if playing.isEmpty {
-            Text("Nothing is playing.").font(.system(size: 12)).foregroundStyle(.secondary).padding(.horizontal, 10).padding(.bottom, 6)
-        }
-        ForEach(playing) { row in
-            HStack(spacing: 4) {
-                Text(row.name).font(.system(size: 12)).lineLimit(1)
-                Spacer(minLength: 6)
-                ForEach([-10, -1, 1, 10], id: \.self) { ms in
-                    Button(ms > 0 ? "+\(ms)" : "−\(-ms)") { model.shift(row.id, by: Double(ms)) }
-                        .buttonStyle(.bordered).controlSize(.small)
-                        .help("Play \(abs(ms)) ms \(ms > 0 ? "later" : "earlier")")
-                }
-            }
-            .padding(.horizontal, 10).padding(.vertical, 3)
-        }
-        Divider().padding(.horizontal, 8).padding(.vertical, 4)
-        OptionRow(title: "Reset Timing") { close(); model.resetTiming() }
-    }
 }
 
 /// One option, highlighted under the pointer in the accent colour like a menu item.

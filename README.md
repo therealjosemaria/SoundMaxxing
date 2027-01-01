@@ -278,6 +278,7 @@ soundmaxxing connect "JBL Flip 6"
 soundmaxxing pages           # iPhones and iPads with the page open
 soundmaxxing url             # a link that pairs an iPhone or iPad (once, within 10 minutes)
 soundmaxxing tick-page iPhone
+soundmaxxing shift JBL -20     # play one device 20 ms earlier, by hand (timing is automatic)
 soundmaxxing lipsync install # add lip sync for video (asks for the Mac password); then: on | off
 soundmaxxing uninstall       # remove everything
 ```
@@ -323,7 +324,7 @@ soundmaxxing uninstall       # remove everything
 - **Sync without the microphone:** reads every delay again, starts each speaker's stream afresh
   (clearing what a speaker built up, such as a Bluetooth speaker's buffer after a dropout), picks the
   shortest shared delay that covers everyone, and has each iPhone and iPad lock onto the Mac's clock
-  again. Corrections made in Options > Fine-Tune Timing are kept.
+  again. Corrections made by hand (`soundmaxxing shift`) are kept.
 - **Lip sync:** a small audio driver (`Driver/`, an AudioServerPlugIn carried inside the app) adds an
   output named SoundMaxxing that plays nothing itself. While Multi-Speaker plays it's the Mac's
   output: apps play to it, SoundMaxxing captures their sound as always, and the output reports the
@@ -478,8 +479,8 @@ On an older router, 2.4 GHz or a weak signal, expect a lower limit: the test abo
   hear what a paired device plays.
 - Without the microphone, SoundMaxxing can only use the delay a device reports or a typical one.
   Some Bluetooth speakers add a delay they don't report, and it changes each time they connect: Sync
-  with the microphone fixes that. Options > Fine-Tune Timing adjusts by hand; Reset Timing goes back
-  to automatic.
+  with the microphone fixes that. `soundmaxxing shift <name> <ms>` adjusts by hand; `reset-timing`
+  goes back to automatic.
 - Timing is exact where the Mac (and its microphone) sits; every metre of extra distance to a speaker
   adds about 3 ms.
 - The app isn't notarized. The Terminal line installs it without questions; a copy downloaded with a
@@ -562,9 +563,8 @@ Updated with every change.
 - Surround says why when it can't measure (no microphone, or not allowed).
 - Turning on lip sync asks in one sentence: "SoundMaxxing adds a small audio driver so video waits for your
   speakers."
-- Options (⋯) opens in a popover laid out like a menu, with Fine-Tune Timing as its second page (−10,
-  −1, +1, +10 ms per speaker). A real menu from the panel didn't appear at all when the panel was on a
-  second display. Checked on both displays by clicking every option; the questions take the first click.
+- Options (⋯) opens in a popover laid out like a menu. A real menu from the panel didn't appear at
+  all when the panel was on a second display. Checked on both displays by clicking every option; the questions take the first click.
 - Permission texts say what each one is for, in a line: sound recording plays the Mac's sound on every
   speaker in sync (nothing is saved); Bluetooth finds and connects speakers; the microphone syncs them
   and evens out their volume.
@@ -608,6 +608,8 @@ Updated with every change.
   page that isn't playing runs nothing at all. The 2-second timing check stays: it's what notices a
   stalled capture, a sample rate change or a struggling device within a couple of seconds.
 - Options shows the version at the bottom.
+- Fine-Tune Timing left Options: timing is automatic, and Sync measures what devices don't report. It
+  stays on the command line (`soundmaxxing shift`, `reset-timing`).
 - Renaming an iPhone or iPad works like renaming a file in Finder. Click its name (it's highlighted
   under the pointer, which turns into a text cursor), type, then press Return, click the check in the
   field or click anywhere else; Escape leaves it as it was. Each one has its own remove button (ⓧ,

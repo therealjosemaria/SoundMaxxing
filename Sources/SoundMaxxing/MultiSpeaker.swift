@@ -14,7 +14,7 @@ enum Settings {
         get { store.bool(forKey: "multiSpeakerActive") }
         set { store.set(newValue, forKey: "multiSpeakerActive") }
     }
-    /// Timing corrections in ms, only for devices fine-tuned by hand (Options > Fine-Tune Timing). A Mac
+    /// Timing corrections in ms: measured with the microphone, or set by hand (`soundmaxxing shift`). A Mac
     /// speaker's replaces the automatic extra delay (see `Timing`); an iPhone's or iPad's is added to the
     /// output delay its browser reports.
     static var hiddenMs: [String: Double] {
@@ -788,7 +788,7 @@ final class MultiSpeaker {
     /// reads again what each one reports about its own delay (and what displays state in their EDID),
     /// starts every speaker's stream afresh, picks the shortest shared delay that covers everyone, and has
     /// every iPhone and iPad lock onto the Mac's clock again. The sound pauses for a moment. Corrections
-    /// made by hand (Options > Fine-Tune Timing) are kept. Returns one line per device.
+    /// made by hand (`soundmaxxing shift`) are kept. Returns one line per device.
     func syncAll() throws -> [String] {
         wakeIfResting()
         guard isPlaying else { throw SyncError.notOn }
@@ -1245,6 +1245,15 @@ final class MultiSpeaker {
             } else {
                 reply(404, json(["error": "no speaker, iPhone or iPad matches"]))
             }
+        case "/api/shift":
+            // From the command line: one device later (+) or earlier (−), in ms.
+            guard let key = query["name"], let ms = query["ms"].flatMap(Double.init), ms.isFinite, abs(ms) <= 1000
+            else { return reply(400, json(["error": "usage: a name and up to ±1000 ms"])) }
+            let id = Audio.outputDevices().first { $0.uid == key || $0.name.localizedCaseInsensitiveContains(key) }?.uid
+                ?? server.speakers.first { $0.id == key || $0.name.localizedCaseInsensitiveContains(key) }?.id
+            guard let id else { return reply(404, json(["error": "no speaker, iPhone or iPad matches"])) }
+            shift(id, byMs: ms)
+            reply(200, json(["ok": true]))
         case "/api/reset":
             resetTiming()
             reply(200, json(["ok": true]))

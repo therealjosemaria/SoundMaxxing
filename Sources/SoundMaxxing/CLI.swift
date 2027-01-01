@@ -16,6 +16,7 @@ enum CLI {
       pages                   show iPhones and iPads with the player page open
       tick-page <name> [off]  tick (or untick) an iPhone or iPad
       url                     a link that adds an iPhone or iPad (works once, for 10 minutes)
+      shift <name> <ms>       play one device later (+) or earlier (−), by hand
       reset-timing            forget timing corrections; every device uses automatic timing
       lipsync install | on | off  lip sync for video (install adds its small audio driver once)
       uninstall               remove SoundMaxxing: the app, its driver, Dock icon, settings and permissions
@@ -121,6 +122,12 @@ enum CLI {
             // A pairing link from the app: opening it on an iPhone or iPad pairs it, like scanning the code.
             guard let reply = callApp("/api/pairlink"), let url = reply["url"] as? String else { return fail("Open the SoundMaxxing app first.") }
             print(url)
+        case "shift":
+            guard rest.count >= 2, let ms = Double(rest.last!) else { return fail("usage: shift <name> <ms>") }
+            let name = rest.dropLast().joined(separator: " ")
+            guard let reply = callApp("/api/shift?name=\(encode(name))&ms=\(ms)") else { return fail("Open the SoundMaxxing app first.") }
+            guard reply["ok"] as? Bool == true else { return fail(reply["error"] as? String ?? "No match.") }
+            print("\(name): \(ms > 0 ? "+" : "")\(Int(ms)) ms")
         case "reset-timing":
             guard callApp("/api/reset") != nil else { return fail("Open the SoundMaxxing app first.") }
             print("Timing reset: every speaker, iPhone and iPad uses automatic timing.")
