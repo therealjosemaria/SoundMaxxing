@@ -298,31 +298,27 @@ soundmaxxing uninstall       # remove everything
   assumed to take 200 ms in all, of which macOS reports part. While it plays, every two seconds
   SoundMaxxing reads all of this again and follows any change, such as a speaker reconnecting or a
   sample rate change.
-- **What runs when:** only what keeps the sound in sync, each as seldom as that allows. What it
-  costs the Mac is under [The Mac itself](#-the-mac-itself).
+- **What runs when:** only what keeps the sound in sync, each as seldom as that allows. Off, nothing
+  runs on a timer; resting (no app has played for a minute), almost nothing. What it costs the Mac is
+  under [The Mac itself](#-the-mac-itself).
 
-  | What | How often | For | Why |
-  | --- | --- | --- | --- |
-  | **Off** | | | |
-  | Everything | Nothing | 🔋 Battery | Waits for a click, a device or the network |
-  | **Playing** | | | |
-  | Sound to each speaker | When it asks, about every 10 ms | 🔊 Sound | Each sample is read for the moment it's heard |
-  | Sound to iPhones and iPads | Every 10 ms | 🔊 Sound | Each 21 ms chunk leaves within 10 ms |
-  | Timing check | Every 2 s | 🔁 Sync | Follows reconnects, sample-rate changes and dropouts |
-  | Each iPhone or iPad | A ping each second, a report every 2 s | 🔁 Sync | Stays on the Mac's clock and reports its Wi‑Fi |
-  | Speakers connecting or leaving | When macOS says so | 🔁 Sync | Followed within a second |
-  | Volume | When it changes | 🎚 Volume | Every speaker follows the volume keys and its own buttons |
-  | Microphone | Only for Sync and Surround, about 1 s | 🔁 Sync | Measures what devices don't report |
-  | Wi‑Fi test | Once per new network, under 10 s | 📶 Wi‑Fi | Finds how many devices the network can carry |
-  | Lip-sync signal | Each second, while lip sync is on | 🎬 Lip sync | Its output goes within 5 s if the app quits |
-  | Is any app playing? | Every 10 s | 🔋 Battery | After a minute of silence it rests |
-  | **Resting** | | | |
-  | Everything | Nothing | 🔋 Battery | Wakes about 0.5 s after an app plays |
-  | **Any time** | | | |
-  | Panel | Every 2 s, only while open | 🖥 Panel | Shows what's playing |
-  | An iPhone or iPad that isn't playing | Nothing | 🔋 Battery | The Mac says when to play |
+  | What | Off | Playing | Resting | Why |
+  | --- | :---: | :---: | :---: | --- |
+  | 🔊 Sound to each speaker | – | 10 ms | – | Each sample is read for the moment it's heard |
+  | 🔊 Sound to iPhones and iPads | – | 10 ms | – | Each 21 ms chunk leaves within 10 ms |
+  | 🔁 Timing check | – | 2 s | – | Follows reconnects, rate changes and dropouts |
+  | 🔁 iPhone and iPad clock | – | 1 s | – | A ping keeps each on the Mac's clock |
+  | 📶 iPhone and iPad report | – | 2 s | – | Says how its Wi‑Fi is keeping up |
+  | 📶 Wi‑Fi test | – | once | – | Once per new network: how many devices it carries |
+  | 🎙 Microphone | – | on use | – | Sync and Surround only, about a second, if you allow it |
+  | 🔌 Speakers joining or leaving | ⚡ | ⚡ | ⚡ | Followed within a second |
+  | 🎚 Volume | ⚡ | ⚡ | ⚡ | Every speaker follows the volume keys |
+  | 🔋 Is any app playing? | – | 10 s | ⚡ | Rests after a minute of silence; wakes in 0.5 s |
+  | 🎬 Lip-sync signal | – | 1 s | 1 s | While lip sync is on: its output goes if the app quits |
+  | 🖥 Panel | 2 s | 2 s | 2 s | Only while it's open |
 
-  Waking from rest, the Mac's output is muted for that half second, so nothing comes out undelayed.
+  – nothing · ⚡ only when macOS reports a change · a time: how often. Waking from rest, the Mac's
+  output is muted for that half second, so nothing comes out undelayed.
 - **Sync with the microphone:** every device, and one reference (the Mac's own speakers when they
   play), plays a quiet 30 ms click, 250 ms apart. The microphone is recorded inside the capture (never
   started on its own: on macOS 26.6 that froze the audio service), so the clicks and the recording
@@ -440,6 +436,23 @@ Everyday use on the same M1 Pro (8 cores, 16 GB), measured on 1 January 2027:
 8% of one core is about 1% of the whole chip, and 50 MB is 0.3% of its memory. While the MacBook's own
 speakers play anything, even silence, macOS's sound processing adds about 29% of one core, as it does
 for any app.
+
+With more iPhones and iPads, from the load test's simulated devices (all at one sample rate) and the
+Wi‑Fi test above:
+
+| iPhones and iPads | Mac, CPU of one core | Wi‑Fi traffic | On the test Wi‑Fi | Delay |
+| ---: | ---: | ---: | --- | --- |
+| 10 | 11% | 10 Mbit/s | ✅ | 0.17 s |
+| 24, the default limit | about 15% | 25 Mbit/s | ✅ about half of what it carried cleanly | 0.17 s |
+| 50 | 21% | 50 Mbit/s | ⚠ past the 45 Mbit/s it carried cleanly | late sound likely |
+| 100 | 34% | 100 Mbit/s | ❌ past its 60 Mbit/s top | breaks up |
+| 200 | 51% | 200 Mbit/s | ❌ | breaks up |
+
+Each device adds about 0.2% of one core, close to a straight line (the chart below), and an estimated
+0.1 MB of memory for its connection. 24 devices is about 2% of the whole chip. The Wi‑Fi runs out long
+before the Mac does: that's why the limit starts at 24 and the silent Wi‑Fi test lowers it on slower
+networks. The delay is the same shared delay as everywhere (about 0.17 s); it stays there while the
+network keeps up, and past that a device's sound arrives late and breaks up.
 
 <p align="center"><img src="docs/images/mac-load.svg" width="860" alt="Mac load test: CPU used at 10, 50, 100, 150 and 200 simulated devices; 300 was too many"></p>
 
@@ -659,8 +672,9 @@ Updated with every change.
   macOS menu bar app", 17 topics (bluetooth-speakers, multi-output, airfoil-alternative and more),
   and a Questions section with the questions people ask.
 - The README explains each technical term where it first appears (pink noise, EDID, DSCP and the
-  rest), with a link to a full explanation. "What runs when" lists everything that runs, how often,
-  what it's for and why, and everyday CPU and memory are under The Mac itself.
+  rest), with a link to a full explanation. "What runs when" is a matrix: everything that runs, how
+  often in each state (off, playing, resting) and why. The Mac itself has everyday CPU and memory, and
+  what 10, 24, 50, 100 and 200 iPhones and iPads cost the Mac and the Wi‑Fi.
 - Fine-Tune Timing left Options: timing is automatic, and Sync measures what devices don't report. It
   stays on the command line (`soundmaxxing shift`, `reset-timing`).
 - Renaming an iPhone or iPad works like renaming a file in Finder. Click its name (it's highlighted
