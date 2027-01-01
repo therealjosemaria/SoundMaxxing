@@ -259,11 +259,14 @@ final class MultiSpeaker {
         otherApps.stop()
         let error = startEngine()
         if error != nil { Settings.wantsActive = false } else { startWatching() }
+        Log.note(error.map { "Multi-Speaker didn't turn on: \($0)" }
+                 ?? "Multi-Speaker on: \(connectedSpeakers().count) speakers, \(Settings.tickedPages.count) iPhones and iPads")
         pushPageSettings()
         return error
     }
 
     func deactivate() {
+        Log.note("Multi-Speaker off")
         Settings.wantsActive = false
         stopWatching()
         releaseOutput()
@@ -352,6 +355,7 @@ final class MultiSpeaker {
             if movedForVolume, Audio.defaultOutput != outputBefore { Audio.setDefaultOutput(outputBefore) }
             restoreHardwareVolumes()
             problem = error.localizedDescription
+            Log.note("start failed: \(error.localizedDescription)")
             return problem
         }
         updateDelayLocked()
@@ -1062,6 +1066,7 @@ final class MultiSpeaker {
         ownVolumeWatchers = [:]
         stopMaintenance()
         resting = true
+        Log.note("resting: no app played for a minute")
         otherApps.watch { [weak self] in self?.wakeIfResting() }
         sentPageConfig = ""
         pushPageSettings()
@@ -1072,6 +1077,7 @@ final class MultiSpeaker {
     /// moment it takes, so nothing comes out of it undelayed; the first quarter second or so is silent.
     func wakeIfResting() {
         guard resting, Settings.wantsActive else { return }
+        Log.note("waking: an app plays")
         resting = false
         otherApps.stop()
         otherAppPlayedMs = HostClock.nowMs
@@ -1110,6 +1116,8 @@ final class MultiSpeaker {
         let lipSyncArrived = Settings.lipSyncEnabled && LipSyncOutput.isInstalled
             && (!lipSync.wanted || (!lipSyncClockFailed && LipSyncOutput.device != nil && engine.clockUID != LipSyncOutput.deviceUID))
         if !engine.isRunning || engine.capture.isStalled || engine.capture.rateChanged || lipSyncArrived {
+            Log.note("capture restarting: " + (!engine.isRunning ? "not running" : engine.capture.isStalled ? "stalled"
+                : engine.capture.rateChanged ? "sample rate changed" : "lip-sync output appeared"))
             // After a failed start, try again every 10 seconds rather than at every check.
             if HostClock.nowMs >= retryStartAtMs, let error = startEngine() {
                 problem = error

@@ -483,6 +483,7 @@ final class StreamServer {
             if let rate = message["rate"] as? Double, rate >= 8000, rate <= 192_000 { peer.rate = rate.rounded() }
             peer.kind = Self.kind(message["kind"])
             peer.name = nameForPage?(id, peer.kind) ?? peer.kind
+            Log.note("\(peer.kind) connected")
             sendConfig(to: peer)
             notifyChange()
             // A page that has just been started asks to play; a page that merely reconnected doesn't.
@@ -505,6 +506,7 @@ final class StreamServer {
             let name = nameForPage?(id, kind) ?? kind
             send(["type": "paired", "name": name], to: peer)
             log("paired \(name) (\(peer.address))")
+            Log.note("new \(kind) paired")
             callbackQueue.async { self.onPaired?(id, name, code) }
         case "join":
             guard let id = peer.id else { return }
@@ -526,6 +528,7 @@ final class StreamServer {
 
     /// Tells a page it isn't paired (its page then asks for the Mac's code), and closes its connection.
     private func refuse(_ peer: Peer) {
+        Log.note("a device that isn't paired (or an old page) was turned away")
         send(["type": "unpaired"], to: peer)
         let connection = peer.connection
         queue.asyncAfter(deadline: .now() + 1) { connection.close() }
@@ -538,6 +541,7 @@ final class StreamServer {
 
     private func drop(_ key: ObjectIdentifier) {
         guard let peer = peers.removeValue(forKey: key) else { return }
+        if peer.id != nil { Log.note("\(peer.kind) disconnected") }
         log("dropped \(peer.name) (\(peer.address))")
         if probe?.id == peer.id { probe = nil }
         peer.connection.close()

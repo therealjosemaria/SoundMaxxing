@@ -128,6 +128,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var question: PanelQuestion?
 
     func start() {
+        let version = ProcessInfo.processInfo.operatingSystemVersion
+        Log.note("SoundMaxxing \(OptionsViewVersion.current) started on macOS \(version.majorVersion).\(version.minorVersion).\(version.patchVersion), \(CrashReport.model())")
+        retryCrashReport()
         engine.onPagesChanged = { [weak self] in self?.refresh() }
         engine.onStateChanged = { [weak self] in self?.refresh() }
         engine.onPaired = { [weak self] code in self?.paired(code) }
@@ -252,6 +255,7 @@ final class AppModel: ObservableObject {
     /// The panel opened: it shows everything, and stays current every 2 seconds while it's open.
     func panelOpened() {
         panelOpen = true
+        askAboutCrash()
         refresh()
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.refresh() }
@@ -604,6 +608,37 @@ final class AppModel: ObservableObject {
             Uninstaller.run()
             exit(0)
         }
+    }
+
+    /// After a crash: asks, once, whether to send the report (see `CrashReport`). Nothing is sent otherwise.
+    private func askAboutCrash() {
+        guard question == nil, TestOptions.demo == nil else { return }
+        DispatchQueue.global(qos: .utility).async {
+            guard let report = CrashReport.pending() else { return }
+            DispatchQueue.main.async {
+                guard self.panelOpen, self.question == nil else { return }
+                self.ask("SoundMaxxing quit unexpectedly", "Send a report so it can be fixed? It says what failed and what the app did just before, without names or addresses, and becomes a public issue on GitHub.",
+                         buttons: ["Send Report", "Don't Send"]) { choice in
+                    guard choice >= 0 else { return }  // the panel closed: asked again next time
+                    CrashReport.markHandled(report)
+                    guard choice == 0 else { return Log.note("crash report not sent: the person chose not to") }
+                    UserDefaults.standard.set(report.path, forKey: "crashReportToSend")
+                    CrashReport.send(report) { sent in
+                        if sent { UserDefaults.standard.removeObject(forKey: "crashReportToSend") }
+                        self.notify(sent ? "Thanks, the report was sent" : "The report couldn't be sent",
+                                    sent ? "It's now an issue on GitHub." : "SoundMaxxing will try again the next time it starts.")
+                    }
+                }
+            }
+        }
+    }
+
+    /// A report the person chose to send, that didn't get through last time: tried again, once.
+    private func retryCrashReport() {
+        guard let path = UserDefaults.standard.string(forKey: "crashReportToSend") else { return }
+        UserDefaults.standard.removeObject(forKey: "crashReportToSend")
+        guard FileManager.default.fileExists(atPath: path) else { return }
+        CrashReport.send(URL(fileURLWithPath: path)) { _ in }
     }
 
     /// Removes one iPhone or iPad: it's forgotten and disconnected, and has to scan the code to come back.
@@ -1075,7 +1110,11 @@ private struct OptionsView: View {
         .frame(width: 286)
     }
 
-    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+    static let version = OptionsViewVersion.current
+}
+
+enum OptionsViewVersion {
+    static let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
 }
 
 /// One option, highlighted under the pointer in the accent colour like a menu item.

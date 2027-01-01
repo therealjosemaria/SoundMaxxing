@@ -236,6 +236,13 @@ doesn't state its delay. iPhones, iPads, the Mac's speakers and AirPlay report t
 
 Nothing is recorded or sent anywhere; the sound sent to iPhones and iPads stays on your local network.
 
+**Crash reports.** If SoundMaxxing ever quits unexpectedly, the panel asks, once, whether to send a
+report. It holds what failed (macOS's crash report) and what the app did just before (its log),
+without your name, the Mac's name or network addresses, and becomes a public issue on GitHub,
+labelled [crash](https://github.com/therealjosemaria/SoundMaxxing/issues?q=label%3Acrash). Nothing is
+sent unless you choose **Send Report**. The log stays on your Mac, in
+`~/Library/Logs/SoundMaxxing/SoundMaxxing.log`.
+
 ### Bluetooth speakers
 
 1. Pair it with the Mac once, as usual: put it in pairing mode, then System Settings > Bluetooth >
@@ -518,6 +525,9 @@ On an older router, 2.4 GHz or a weak signal, expect a lower limit: the test abo
   goes back to automatic.
 - Timing is exact where the Mac (and its microphone) sits; every metre of extra distance to a speaker
   adds about 3 ms.
+- A Bluetooth speaker far from the Mac, or behind a wall, can drop out for a moment and then play a
+  little late: it lengthens its own buffer to ride out the gaps, which the Mac can't see. Keep it within
+  a few metres of the Mac, or press Sync again.
 - The app isn't [notarized](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) (Apple's check for apps from outside the App Store, which needs a paid developer account). The Terminal line installs it without questions; a copy downloaded with a
   browser needs **Open Anyway** once, in System Settings > Privacy & Security.
 - If SoundMaxxing's icon isn't in the menu bar, the menu bar is full: macOS hides the icons that
@@ -547,7 +557,8 @@ Yes, and with any other app: it plays everything the Mac plays.
 The speaker's own delay. Options › Lip Sync for Video makes video players wait for your speakers.
 
 **Does it need the internet or an account?**
-No. The Mac and your iPhones and iPads talk over your own Wi‑Fi; nothing is sent anywhere.
+No. The Mac and your iPhones and iPads talk over your own Wi‑Fi; nothing is sent anywhere, unless
+you choose to send a crash report.
 
 ## Progress
 
@@ -675,6 +686,12 @@ Updated with every change.
   rest), with a link to a full explanation. "What runs when" is a matrix: everything that runs, how
   often in each state (off, playing, resting) and why. The Mac itself has everyday CPU and memory, and
   what 10, 24, 50, 100 and 200 iPhones and iPads cost the Mac and the Wi‑Fi.
+- Crash reports, only if you choose to send one: after a crash, the panel asks once, and the report
+  becomes a public GitHub issue labelled crash. The app keeps a short log of what it does (256 KB at
+  most, no names or addresses). Reports go to a small collector (`collector/`, on a Raspberry Pi behind
+  Tailscale Funnel): it accepts small text reports only, at most 30 an hour, files one issue per kind of
+  crash and adds one comment a day for repeats, and holds a GitHub token that can only open issues on
+  this repository. Tested end to end with a real macOS crash report.
 - Fine-Tune Timing left Options: timing is automatic, and Sync measures what devices don't report. It
   stays on the command line (`soundmaxxing shift`, `reset-timing`).
 - Renaming an iPhone or iPad works like renaming a file in Finder. Click its name (it's highlighted
