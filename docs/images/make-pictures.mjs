@@ -126,7 +126,7 @@ try {
     await shoot({ width: 892, height: 176, transparent: true, html: `<!doctype html><html><head><meta charset="utf-8"><style>
 body { margin: 0; }
 .window { margin: 16px; width: 860px; border-radius: 12px; overflow: hidden; background: #1c1c1e; color: #f2f2f7;
-  box-shadow: 0 12px 36px rgba(0,0,0,.35), 0 0 0 1px rgba(255,255,255,.08); font: 12.5px/1.6 "SF Mono", Menlo, monospace; }
+  box-shadow: 0 4px 12px rgba(0,0,0,.18), 0 0 0 1px rgba(255,255,255,.08); font: 12.5px/1.6 "SF Mono", Menlo, monospace; }
 .bar { height: 32px; background: #2c2c2e; display: flex; align-items: center; padding: 0 12px; position: relative; }
 .dot { width: 12px; height: 12px; border-radius: 50%; margin-right: 8px; }
 .title { position: absolute; left: 0; right: 0; text-align: center; font: 600 13px -apple-system, system-ui; color: #98989d; }

@@ -1,7 +1,7 @@
 #!/bin/bash
 # SoundMaxxing in one go: paste this in Terminal.
 #
-#   curl -fsSL https://raw.githubusercontent.com/therealjosemaria/SoundMaxxing/main/install.sh | bash
+#   curl -fsSL https://github.com/therealjosemaria/SoundMaxxing/raw/main/install.sh | bash
 #
 # It downloads the latest SoundMaxxing (one app for Apple silicon and Intel Macs, from this repository's
 # releases), puts it in Applications and in the Dock, opens it, and offers lip sync for video. Nothing to

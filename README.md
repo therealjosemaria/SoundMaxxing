@@ -171,7 +171,7 @@ handles AirPlay and Cast.
 **Paste this in Terminal and press Return**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/therealjosemaria/SoundMaxxing/main/install.sh | bash
+curl -fsSL https://github.com/therealjosemaria/SoundMaxxing/raw/main/install.sh | bash
 ```
 
 </td></tr></table>
