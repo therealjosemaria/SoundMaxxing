@@ -166,18 +166,21 @@ handles AirPlay and Cast.
 
 ## Install
 
-**One step.** Paste this in Terminal and press Return:
+<table><tr><td>
+
+**Paste this in Terminal and press Return**
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/therealjosemaria/SoundMaxxing/main/install.sh | bash
 ```
 
+</td></tr></table>
+
 <p align="center">
   <img src="docs/images/install-terminal.png" width="760" alt="Terminal with the line pasted: it downloads SoundMaxxing, offers lip sync for video, and says SoundMaxxing is ready, in your menu bar">
 </p>
 
-The button at the right of the line copies it. Terminal opens with ⌘Space, then typing Terminal and
-pressing Return.
+Terminal opens with ⌘Space, then typing Terminal and pressing Return.
 
 It downloads SoundMaxxing (a Universal app: native on Apple silicon, and it runs on Intel Macs too),
 puts it in Applications and in the Dock, opens it, and offers lip sync for video (your Mac password,
